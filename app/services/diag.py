@@ -104,7 +104,7 @@ def report(q: str = "") -> str:
     for st in states:
         d = st["entity_id"].split(".")[0]
         doms[d] = doms.get(d, 0) + 1
-    L.append("entities: " + ", ".join(f"{k} {v}" for k, v in sorted(doms.items(), key=lambda x: -x[1])[:14]))
+    L.append("entities: " + ", ".join(f"{k} {v}" for k, v in sorted(doms.items(), key=lambda x: -x[1])))
     dead = [str((s.get("attributes") or {}).get("friendly_name") or s["entity_id"]) for s in states
             if s.get("state") == "unavailable" and s["entity_id"].split(".")[0] in ("light", "switch", "cover", "lock", "climate", "camera", "media_player", "alarm_control_panel")]
     L.append(f"unavailable right now ({len(dead)}): " + (", ".join(dead[:25]) or "none"))

@@ -175,7 +175,7 @@ Wall: http://localhost:8000/  ·  Phone: http://localhost:8000/phone.html
   tripped -> one push naming them, "back on" push. xmas.py's own plug-offline push stands down for plugs covered here.
 - Leaving vs the evening routines (Nov 27): Leaving never touches lights (Alex's call; TVs still go off) unless settings.awayLightsOff
   is true, and even then it skips lights a routine turned on (state context parent_id set, no user_id; `house_modes._routine_lit`). Leaving closes the village only while out
-  (`close_for_night(night=False)` clears `opened`); I'm home in the evening -> `village.back_home()` opens it again. Good night still
+  (`close_for_night(night=False)` clears `opened`); I'm home in the evening -> `village.back_home()` opens it again (also when I'm home has no village step); while `away` is set, sunset / the outside lights don't open it. Good night still
   closes it until 6 AM. Diagnostics lists every HA routine (on/off, last ran, devices it names that HA lacks, HA routine errors).
 - Peak + dryer: `watch._peak_dryer` (settings.peakDryer): dryer running during peak -> wall announcement + push, once a day.
 - Nicer voice (optional): `services/cloud_voice.py` = ElevenLabs TTS (`ELEVENLABS_API_KEY` in .env only). `/api/ai/tts` uses it when

@@ -240,6 +240,8 @@ def pause_for_night(mode: str = "goodnight") -> str | None:
 def back_home() -> str | None:
     """I'm home: in the evening (and not closed for the night), open the village again."""
     a = _auto()
+    if a.get("away"):
+        _auto({"away": None})                       # home again: sunset / the outside lights open it as usual from now
     if a.get("closed") or a.get("opened") or not _evening_now() or _bedtime_now():
         return None
     return "opened the village" if open_for_evening("home again") else None
@@ -353,6 +355,8 @@ def open_for_evening(why: str) -> bool:
     a = _auto()
     if a.get("closed") or a.get("opened") or not _evening_now() or _bedtime_now():
         return False
+    if a.get("away") and why != "home again":
+        return False                                # we're out (Leaving): sunset waits for I'm home
     try:
         _get("fx", "/cmd?do=open", 3.0)
     except Exception:

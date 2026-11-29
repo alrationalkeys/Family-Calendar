@@ -474,6 +474,16 @@ def run(mode: str, who: str | None = None, close_garage: bool | None = None, arm
         if close_garage is True and mode in ("goodnight", "away") and not any(x.get("type") == "close" for x in steps):
             steps = [{"type": "close", "entities": ["*garage"]}] + steps     # "good night and close the garage"
         _run_steps(mode, steps, tiles, s, code, open_garage, done, warnings, notes, tapped=tapped)
+        if mode == "welcome" and not any(x.get("type") == "village" for x in steps):
+            # I'm home without a village step: still open it if Leaving closed it and it's evening now
+            try:
+                from . import village
+                if village._auto().get("away"):
+                    v = village.back_home()
+                    if v:
+                        done.append(v)
+            except Exception:
+                pass
         try:
             from . import display_svc
             if mode == "goodnight" and display_svc._sleep_settings()[0]:

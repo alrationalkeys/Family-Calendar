@@ -576,7 +576,9 @@ def test_leaving_closes_the_village_only_while_out(monkeypatch):
     store.update({"opened": "17:08"})
     assert village.close_for_night("left the house", night=False)
     assert not store.get("closed") and not store.get("opened")
+    assert not village.open_for_evening("outside lights on")    # sunset while we're out: stays closed
     assert village.back_home() == "opened the village"          # home from dinner at 9:55: open again
+    assert not store.get("away")
     store.clear(); store.update({"closed": "22:30"})
     assert village.back_home() is None                           # closed by Good night stays closed
 

@@ -27,3 +27,6 @@ models/
 # User photos (the slideshow folder fills up locally)
 static/photos/*
 !static/photos/.gitkeep
+
+# village board Wi-Fi passwords (copy secrets.h.example, never commit the real one)
+secrets.h

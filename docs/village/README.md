@@ -223,3 +223,15 @@ wake it by itself). A board that already saved its settings keeps its old value:
 
 A-2026.11.18d: the random extras (Santa, reindeer, sleigh bells) also play while the village is sleepy, every 10-20 min,
 sounds only (settings: "Random extras while sleepy too", on by default). They stop when the village closes.
+
+### 8e. Board S — the touchscreen remote (village-screen, S-2026.11.30a)
+A 2.8" ESP32 touchscreen (ESP32-2432S028R "Cheap Yellow Display") that sits in the village. Firmware:
+`firmware/VillageScreen/`. It only SENDS Board A's existing commands — nothing on A, B or WLED changes.
+- Buttons: Tree show · Rachell's show · Carolers · Train (tap twice within 4 s — never starts by itself) · Stop train ·
+  Rink on/off · Wake up · Sleep. Header = Board A's mode + the train's status line, refreshed every 4 s while in use.
+- Finds Board A from its UDP 4210 "village-fx" broadcast (falls back to village-fx.local). Dims after 1 min, dark after
+  15; a tap on a dim screen only wakes it.
+- Build: Board "ESP32 Dev Module", Partition Scheme "Minimal SPIFFS (1.9MB APP with OTA)", library **LovyanGFX**.
+  `SCREEN_ST7789` 1 = two-USB board (ST7789), 0 = one-USB board (ILI9341); `SCREEN_INVERT` if colours look negative;
+  `SCREEN_ROTATION` 1 or 3 to flip. Copy `../secrets.h.example` to `secrets.h` (Wi-Fi + OTA password; gitignored).
+- Touches land in the wrong spot: hold a finger on the screen while plugging it in, then tap the 4 corner arrows.

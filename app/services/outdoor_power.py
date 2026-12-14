@@ -17,6 +17,7 @@ import time
 
 _S: dict = {"since": 0.0, "told": False, "names": [], "watched": set()}
 _GRACE = 120
+_GRACE_ONE = 300                # one plug alone: 5 minutes, so a Z-Wave hiccup doesn't page anyone
 
 
 def _name(st: dict) -> str:
@@ -52,6 +53,15 @@ def watched(states: list) -> list[str]:
     return out
 
 
+def _key_plugs() -> list:
+    """The lights/plugs picked on the phone to open the village (Settings > Christmas village): the exterior lights."""
+    try:
+        from . import village
+        return [e for e in (village._settings().get("villageOpenLights") or []) if isinstance(e, str)]
+    except Exception:
+        return []
+
+
 def covers(eid: str) -> bool:
     """xmas.py asks: is this plug's offline push handled here?"""
     return eid in _S["watched"]
@@ -72,17 +82,30 @@ def tick(settings: dict, states: list, push):
     others_down = sum(1 for x in others if x.get("state") == "unavailable")
     house_ok = not others or others_down <= max(1, len(others) // 4)
     need = 2 if len(ids) >= 2 else 1
+    # the plug that runs the exterior lights (the one picked to open the village) counts on its own: a tripped breaker
+    # on just that circuit (Dec 13) left the outside lights and the village dark all evening with no warning
+    key = [e for e in _key_plugs() if e in by]
+    key_down = [e for e in key if by[e].get("state") == "unavailable"]
+    alone = bool(key_down) and len(down) < need
     now = time.time()
-    if len(down) >= need and house_ok:
+    if (len(down) >= need or key_down) and house_ok:
         _S["since"] = _S["since"] or now
-        if not _S["told"] and now - _S["since"] >= _GRACE:
+        if not _S["told"] and now - _S["since"] >= (_GRACE_ONE if alone else _GRACE):
             _S["told"] = True
             _S["names"] = [_name(by[e]) for e in down]
-            push("⚡ The outside power is off: " + _list(_S["names"]) + " went dark together. The outdoor GFCI outlet "
-                 "probably tripped (water in a bulb or plug). Press Reset on it once things are dry.", "familyhub-gfci")
-    elif len(down) < need:
+            if alone:
+                push(f"⚡ {_list([_name(by[e]) for e in key_down])} (the outside lights) has no power. A breaker or the "
+                     "outdoor GFCI probably tripped. Until it's reset, the outside lights and the village won't come on.",
+                     "familyhub-gfci")
+            else:
+                push("⚡ The outside power is off: " + _list(_S["names"]) + " went dark together. The outdoor GFCI outlet "
+                     "probably tripped (water in a bulb or plug). Press Reset on it once things are dry.", "familyhub-gfci")
+    elif len(down) < need and not key_down:
         if _S["told"]:
-            push("⚡ The outside power is back on (" + _list(_S["names"]) + ").", "familyhub-gfci")
+            off = [_name(by[e]) for e in key if by[e].get("state") == "off"]
+            push("⚡ The outside power is back on (" + _list(_S["names"]) + ")."
+                 + (f" {_list(off)} came back switched off: turn it on, and tap Wake up on the village tile if it's evening."
+                    if off else ""), "familyhub-gfci")
         _S.update(since=0.0, told=False, names=[])
 
 

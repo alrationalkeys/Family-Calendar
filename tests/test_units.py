@@ -409,7 +409,8 @@ def test_village_learns_new_addresses_from_board_announcements():
 def test_wake_word_strips_itself_and_records_until_quiet():
     """Hands-free: "Hey Jarvis, set a 5 minute timer for eggs" -> the command without the wake word, and the
     recording ends once the cook stops talking (not at the 12 s cap)."""
-    import numpy as np
+    import pytest
+    np = pytest.importorskip("numpy")             # only installed with the wake word (setup/install-wakeword.sh)
     from app.services import wake
     s = wake.strip_wake
     assert s("Jarvis, set a 5 minute timer for eggs.", "hey_jarvis") == "Set a 5 minute timer for eggs"
@@ -618,3 +619,25 @@ def test_diag_shows_what_a_routine_switches(monkeypatch):
     out = "\n".join(diag._routine_detail("fhu_x", by))
     assert "when: state Kitchen Motion (binary_sensor.kitchen_motion)" in out and 'to="on"' in out
     assert "only if:" in out and "Front Porch Light (light.front_porch_light_2)" in out and "light.turn_on" in out
+
+
+def test_outside_lights_plug_alone_on_a_tripped_breaker(monkeypatch):
+    """Dec 13: only Smart Plug 5 lost power (its breaker), so the 2-at-once GFCI rule stayed quiet all evening."""
+    from app.services import outdoor_power as op, village
+    monkeypatch.setattr(village, "_settings", lambda: {"villageOpenLights": ["light.smart_plug_5"]})
+    op._S.update(since=0.0, told=False, names=[], watched=set())
+    clock = [1000.0]
+    monkeypatch.setattr(op.time, "time", lambda: clock[0])
+    def house(plug):
+        return [{"entity_id": "light.smart_plug_5", "state": plug, "attributes": {"friendly_name": "Smart Plug 5"}},
+                {"entity_id": "light.front_porch_light_2", "state": "on", "attributes": {"friendly_name": "Front Porch Light"}}] + \
+               [{"entity_id": f"light.kitchen_{i}", "state": "on"} for i in range(6)]
+    pushes = []
+    push = lambda text, tag: pushes.append(text)
+    op.tick({}, house("unavailable"), push)
+    clock[0] += 200; op.tick({}, house("unavailable"), push)
+    assert pushes == []                                  # a short hiccup: nothing yet
+    clock[0] += 150; op.tick({}, house("unavailable"), push)
+    assert len(pushes) == 1 and "Smart Plug 5" in pushes[0] and "village" in pushes[0]
+    op.tick({}, house("off"), push)                      # breaker reset: back, but switched off
+    assert len(pushes) == 2 and "came back switched off" in pushes[1]

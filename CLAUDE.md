@@ -172,7 +172,8 @@ Wall: http://localhost:8000/  ·  Phone: http://localhost:8000/phone.html
   offline, "back online" push. Tell-only.
 - Outside power lost (`services/outdoor_power.py`, house-watch tick, settings.outdoorPowerAlert): the village-opening lights +
   xmas plug + outside-named lights/plugs; 2+ of them unavailable 2 min while the indoor lights are mostly fine = the outdoor GFCI
-  tripped -> one push naming them, "back on" push. xmas.py's own plug-offline push stands down for plugs covered here.
+  tripped -> one push naming them, "back on" push. The village-opening plug (settings.villageOpenLights) alerts on its own after 5 min (a breaker on
+  just that circuit, Dec 13); the "back on" push says if it came back switched off. xmas.py's own plug-offline push stands down for plugs covered here.
 - Leaving vs the evening routines (Nov 27): Leaving never touches lights (Alex's call; TVs still go off) unless settings.awayLightsOff
   is true, and even then it skips lights a routine turned on (state context parent_id set, no user_id; `house_modes._routine_lit`). Leaving closes the village only while out
   (`close_for_night(night=False)` clears `opened`); I'm home in the evening -> `village.back_home()` opens it again (also when I'm home has no village step); while `away` is set, sunset / the outside lights don't open it. Good night still

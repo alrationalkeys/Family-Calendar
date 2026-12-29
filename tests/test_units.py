@@ -641,3 +641,16 @@ def test_outside_lights_plug_alone_on_a_tripped_breaker(monkeypatch):
     assert len(pushes) == 1 and "Smart Plug 5" in pushes[0] and "village" in pushes[0]
     op.tick({}, house("off"), push)                      # breaker reset: back, but switched off
     assert len(pushes) == 2 and "came back switched off" in pushes[1]
+
+
+def test_thermostat_left_off_when_peak_ends():
+    """Dec 18: the end-of-peak routine turned Upstairs back on and its own guard switched it off again at 9:00:01."""
+    from datetime import datetime
+    from app.services.watch import left_off_after_peak
+    now = datetime(2026, 12, 18, 9, 20)                       # winter: peak ends 9:00
+    t = lambda h, m: datetime(2026, 12, 18, h, m).astimezone().isoformat()
+    states = [{"entity_id": "climate.upstairs_thermostat", "state": "off", "last_changed": t(9, 0)},
+              {"entity_id": "climate.downstairs_thermostat", "state": "heat", "last_changed": t(9, 0)},
+              {"entity_id": "climate.office", "state": "off", "last_changed": t(7, 30)}]       # someone turned it off: fine
+    assert left_off_after_peak(states, now) == ["climate.upstairs_thermostat"]
+    assert left_off_after_peak(states, datetime(2026, 12, 18, 9, 5)) == []      # give the routine 10 minutes first

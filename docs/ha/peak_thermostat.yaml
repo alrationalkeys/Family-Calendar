@@ -275,6 +275,10 @@ automation:
         entity_id: input_boolean.peak_active
         state: "on"
     actions:
+      # peak is over FIRST: "keep heat and AC off" below runs every 10 minutes (9:00 included) and, while peak_active was
+      # still on, switched each thermostat straight back off the second this turned it on (Dec 18: off for 10 days)
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.peak_active }
       - repeat:
           for_each:
             - { e: climate.upstairs_thermostat, k: upst }
@@ -289,7 +293,7 @@ automation:
                 - action: climate.set_hvac_mode
                   target: { entity_id: "{{ repeat.item.e }}" }
                   data: { hvac_mode: "{{ mode }}" }
-                - wait_template: "{{ is_state(repeat.item.e, mode) }}"   # Alarm.com can take a while to report the new mode
+                - wait_template: "{{ is_state(repeat.item.e, mode) }}"   # Z-Wave can take a while to report the new mode
                   timeout: 60
                   continue_on_timeout: true
                 - if:
@@ -311,8 +315,6 @@ automation:
                             - action: climate.set_temperature
                               target: { entity_id: "{{ repeat.item.e }}" }
                               data: { temperature: "{{ s[1] }}" }
-      - action: input_boolean.turn_off
-        target: { entity_id: input_boolean.peak_active }
 
   # During peak, if a thermostat comes back on (someone at the wall, the Alarm.com app, a cloud blip at 6:00),
   # turn it off again — unless the safety limit below is what turned it on.
@@ -328,6 +330,9 @@ automation:
     conditions:
       - condition: state
         entity_id: input_boolean.peak_active
+        state: "on"
+      - condition: state                     # the real peak clock too, not just the flag
+        entity_id: binary_sensor.santee_cooper_peak_now
         state: "on"
     actions:
       - repeat:

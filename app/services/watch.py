@@ -119,10 +119,42 @@ def _peak_log(add: dict | None = None) -> list:
         return log
 
 
+def left_off_after_peak(states: list, now: datetime | None = None) -> list:
+    """Thermostats that went OFF within a few minutes of peak hours ending (9:00 winter / 18:00 summer) and are still off
+    10+ minutes later: the peak routine's own guard switched them back off as they came on (Dec 18, off for 10 days)."""
+    from . import timeline
+    now = now or datetime.now()
+    end = timeline.peak_window(now.date())[1]                 # minutes after midnight
+    mins = now.hour * 60 + now.minute
+    if not (end + 10 <= mins <= end + 180):
+        return []
+    out = []
+    for st in states:
+        eid = st.get("entity_id", "")
+        if not eid.startswith("climate.") or st.get("state") != "off":
+            continue
+        try:
+            ch = datetime.fromisoformat(str(st.get("last_changed")).replace("Z", "+00:00")).astimezone()
+        except Exception:
+            continue
+        if ch.date() == now.date() and abs(ch.hour * 60 + ch.minute - end) <= 5:
+            out.append(eid)
+    return out
+
+
 def _peak_tick(s: dict):
     peak = ha_svc.peak_now()
     if peak:
         _peak_dryer(s)                        # has its own switch (peakDryer), independent of the thermostat alert
+    elif s.get("peakAlerts", True):
+        for eid in left_off_after_peak(_states()):
+            key = f"peakoff:{eid}"
+            if _SENT.get(key) != date.today():
+                _SENT[key] = date.today()
+                st = next((x for x in _states() if x.get("entity_id") == eid), {})
+                name = ((st.get("attributes") or {}).get("friendly_name") or eid).replace(" Thermostat", "")
+                _push(f"⚠️ The {name} thermostat was left OFF when peak hours ended and is still off. "
+                      "Turn it back to Heat (or Auto) on the wall or phone, or the house will get cold.", "familyhub-peak")
     if not s.get("peakAlerts", True) or not peak:
         _PEAK_SEEN.clear()
         return

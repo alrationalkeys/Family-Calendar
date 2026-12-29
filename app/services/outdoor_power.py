@@ -81,6 +81,8 @@ def tick(settings: dict, states: list, push):
     others = [x for x in states if x.get("entity_id", "").split(".")[0] in ("light", "switch") and x.get("entity_id") not in _S["watched"]]
     others_down = sum(1 for x in others if x.get("state") == "unavailable")
     house_ok = not others or others_down <= max(1, len(others) // 4)
+    if any(x.get("entity_id", "").startswith("alarm_control_panel.") and x.get("state") == "unavailable" for x in states):
+        house_ok = False                    # Alarm.com itself is down and took its plugs along: not the outdoor outlet
     need = 2 if len(ids) >= 2 else 1
     # the plug that runs the exterior lights (the one picked to open the village) counts on its own: a tripped breaker
     # on just that circuit (Dec 13) left the outside lights and the village dark all evening with no warning

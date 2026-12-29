@@ -384,6 +384,7 @@ html[data-skin][data-skin-lite="on"] #skin-run{display:none!important}
   function sleighBells(){
     try {
       if (typeof FH !== "undefined" && FH.get().speakAlerts === false) return;
+      if (document.querySelector("#screenoff.on")) return;      // everyone's asleep
       const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
       bellCtx = bellCtx || new AC(); const ctx = bellCtx; if (ctx.state === "suspended") ctx.resume();
       const out = ctx.createGain(); out.gain.value = 0.12; out.connect(ctx.destination);

@@ -200,7 +200,8 @@ def _run_tool(name, a, tiles, out):
                 row = conn.execute("SELECT recurrence FROM todos WHERE id=?", (iid,)).fetchone()
                 if row and row["recurrence"]:
                     return "refused: it repeats; tell them to hold it on the screen and pick Delete"
-                conn.execute("DELETE FROM todos WHERE id=?", (iid,))
+                from ..routers.todos import delete as todo_delete
+                todo_delete(iid)                      # also in Reminders, when it came from there
                 out["refresh"] = True
                 return "deleted"
         if kind == "chore" and remove:
@@ -227,6 +228,10 @@ def _run_tool(name, a, tiles, out):
                 refused.append(f"{eid}: unknown")
                 continue
             d = t["domain"]
+            why = ha_svc.voice_block(t)
+            if why:
+                refused.append(f"{t['name']}: not allowed by voice, {why}; they can tap it on the screen")
+                continue
             if d == "lock":
                 if act != "lock":
                     refused.append(f"{t['name']}: unlocking by voice is not allowed")

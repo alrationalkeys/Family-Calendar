@@ -97,12 +97,24 @@ def _quiet(s: dict) -> bool:
     return (a <= now or now < b) if a > b else (a <= now < b)
 
 
+_before: dict = {}          # entity -> (last real state, when) while a machine is offline
+
+
 def on_state(eid: str, old: dict | None, new: dict | None):
     try:
         if not new or not old:
             return
         attrs = new.get("attributes") or {}
         o, n = str(old.get("state") or ""), str(new.get("state") or "")
+        # SmartHQ drops out now and then: running -> unavailable -> done is still "done"
+        gone = ("", "unavailable", "unknown")
+        if n in gone:
+            if o not in gone and _MACH.search(eid + " " + str(attrs.get("friendly_name", ""))):
+                _before[eid] = (o, time.time())
+        elif o in gone and eid in _before:
+            was, at = _before.pop(eid)
+            if time.time() - at < 3 * 3600:
+                o = was
         if _MACH.search(eid + " " + str(attrs.get("friendly_name", ""))) and o != n and not re.search(r"time|remaining|delay", eid):
             _LOG.append({"at": datetime.now().strftime("%H:%M:%S"), "entity": eid, "from": o, "to": n})
             del _LOG[:-40]

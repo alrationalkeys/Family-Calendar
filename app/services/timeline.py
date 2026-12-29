@@ -39,7 +39,9 @@ def _spans(states: list, kind: str, t0: datetime, t1: datetime) -> list:
     out, cur = [], None          # cur = (start, label)
     now = datetime.now().astimezone()
     for st in states:
-        t = max(_parse(st.get("last_changed") or st.get("last_updated")), t0)
+        # a thermostat starting to heat changes only an attribute: that moves last_updated, not last_changed
+        ts = (st.get("last_updated") or st.get("last_changed")) if kind == "climate" else (st.get("last_changed") or st.get("last_updated"))
+        t = max(_parse(ts), t0)
         if kind == "climate":
             a = (st.get("attributes") or {}).get("hvac_action")
             label = {"heating": "heat", "cooling": "cool", "running": "run"}.get(a)

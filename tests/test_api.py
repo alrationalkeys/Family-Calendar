@@ -130,3 +130,21 @@ def test_wake_word_endpoints(client):
     assert ev["stage"] == "heard" and ev["text"] == "set a 5 minute timer for eggs"
     assert client.post("/api/ai/wake/claim", json={"n": ev["n"]}).json()["ok"] is True
     assert client.post("/api/ai/wake/claim", json={"n": ev["n"]}).json()["ok"] is False
+
+
+def test_overdue_repeating_todo_catches_up_in_one_tick(client):
+    from datetime import date, timedelta
+    tid = client.post("/api/todos/", json={"title": "water plants", "recurrence": "daily", "due_date": (date.today() - timedelta(days=5)).isoformat()}).json()["id"]
+    assert client.post(f"/api/todos/{tid}/toggle").json()["next"] == (date.today() + timedelta(days=1)).isoformat()
+    client.delete(f"/api/todos/{tid}")
+
+
+def test_calendar_cache_drops_a_fetch_that_started_before_a_save(client, monkeypatch):
+    from app.routers import calendar as c
+    c.cache_clear()
+    def slow(s, d, b):
+        c.cache_clear()                      # someone saves an event while this fetch is on its way
+        return [{"title": "old"}]
+    monkeypatch.setattr(c, "_fetch_source", slow)
+    c._source_events({"id": 99, "label": "x"}, 30, 0)
+    assert not [k for k in c._SRC_CACHE if k[0] == 99]

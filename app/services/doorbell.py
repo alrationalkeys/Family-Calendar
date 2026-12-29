@@ -59,6 +59,9 @@ def base_url() -> str:
 # whole words only: plain "ring" used to match names like "monitoring", so any such sensor flipping
 # fired a fake ring (and switched every Roku that was on to the doorbell picture)
 _RING = re.compile(r"doorbell|door_bell|door bell|door.{0,12}button|(?<![a-z])(ring|chime)(?![a-z])", re.I)
+# a doorbell camera's other sensors are not someone pressing the button
+_NOT_RING = re.compile(r"motion|person|people|vehicle|animal|package|detected|trouble|malfunction|tamper|batter|reachable|connect|signal|update", re.I)
+_REAL = lambda v: v not in ("", "unavailable", "unknown", "none")
 _TV_LOG: list = []        # last Roku flashes: [{at, tv, source}]  -> GET /api/ha/doorbell
 _lc = lambda s: str(s or "").lower()
 
@@ -92,11 +95,11 @@ def on_state(eid: str, old: dict | None, new: dict | None, states: dict):
         name = attrs.get("friendly_name", eid)
         ns, os_ = _lc(new.get("state")), _lc((old or {}).get("state"))
         kind = None
-        if dom in ("binary_sensor", "event") and _RING.search(name + " " + eid) and not re.search(r"motion", _lc(name)):
+        if dom in ("binary_sensor", "event") and _RING.search(name + " " + eid) and not _NOT_RING.search(name + " " + eid):
             if dom == "event":
-                if old and ns != os_:
+                if ns != os_ and _REAL(ns) and _REAL(os_):      # Home Assistant restarting is not a ring
                     kind = "doorbell"
-            elif ns == "on" and os_ != "on":
+            elif ns == "on" and os_ == "off":
                 kind = "doorbell"
         elif dom == "binary_sensor" and attrs.get("device_class") in ("motion", "occupancy") and ns == "on" and os_ != "on":
             # only motion that belongs to a camera (name stem matches one)

@@ -109,8 +109,12 @@ def extract_events(msg) -> list[dict]:
         from . import ai_parse
         subj = str(msg.get("subject") or "")
         return ai_parse.parse_text_to_events(f"Subject: {subj}\n\n{text}") or []
-    except Exception:
-        return []
+    except Exception as e:
+        raise AIDown(str(e)[:120])
+
+
+class AIDown(Exception):
+    """The AI couldn't read this email right now: leave it unread and try again next time."""
 
 
 def _store(conn, uid: str, msg, events: list[dict]):
@@ -124,6 +128,9 @@ def _store(conn, uid: str, msg, events: list[dict]):
         conn.execute("INSERT INTO notifications (title, body, kind, at) VALUES (?,?,?,?)",
                      (f"\U0001F4E8 {len(events)} event{'s' if len(events) != 1 else ''} found in email",
                       f"{subj} — approve on your phone", "mail", datetime.now().isoformat()))
+
+
+_TRIES: dict = {}           # email id -> times the AI failed on it
 
 
 def poll() -> dict:
@@ -141,20 +148,28 @@ def poll() -> dict:
         M.select(folder)
         typ, data = M.search(None, "UNSEEN")
         ids = (data[0] or b"").split()[:20]
-        with get_db() as conn:
-            for mid in ids:
-                typ, raw = M.fetch(mid, "(RFC822)")
-                if typ != "OK" or not raw or not raw[0]:
-                    continue
-                msg = email.message_from_bytes(raw[0][1], policy=email.policy.default)
-                uid = (msg.get("Message-ID") or f"{host}:{mid.decode()}:{datetime.now().date()}")[:300]
-                if conn.execute("SELECT 1 FROM mail_imports WHERE uid=?", (uid,)).fetchone():
-                    M.store(mid, "+FLAGS", "\\Seen")
-                    continue
-                events = extract_events(msg)
-                _store(conn, uid, msg, events)
-                M.store(mid, "+FLAGS", "\\Seen")
+        # one short save per email, and only then mark it read: a dropped connection loses nothing, and the database
+        # isn't locked while the AI reads the next one
+        for mid in ids:
+            typ, raw = M.fetch(mid, "(BODY.PEEK[])")
+            if typ != "OK" or not raw or not raw[0]:
+                continue
+            msg = email.message_from_bytes(raw[0][1], policy=email.policy.default)
+            uid = (msg.get("Message-ID") or f"{host}:{mid.decode()}:{datetime.now().date()}")[:300]
+            with get_db() as conn:
+                known = conn.execute("SELECT 1 FROM mail_imports WHERE uid=?", (uid,)).fetchone()
+            if not known:
+                try:
+                    events = extract_events(msg)
+                except AIDown:
+                    if _TRIES.get(uid, 0) < 5:
+                        _TRIES[uid] = _TRIES.get(uid, 0) + 1
+                        continue
+                    events = []
+                with get_db() as conn:
+                    _store(conn, uid, msg, events)
                 n += 1
+            M.store(mid, "+FLAGS", "\\Seen")
         M.logout()
         return {"configured": True, "processed": n}
     except Exception as e:

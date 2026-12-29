@@ -41,8 +41,12 @@ _SRC_CACHE: dict = {}          # (source id, days, back) -> {"at", "data", "busy
 _SRC_LOCK = threading.Lock()
 
 
+_GEN = [0]                     # goes up with every clear: a fetch that began before it is too old to keep
+
+
 def cache_clear():
     with _SRC_LOCK:
+        _GEN[0] += 1
         _SRC_CACHE.clear()
 
 
@@ -52,7 +56,7 @@ def _fetch_source(s: dict, days: int, back: int) -> list:
         return google_sync.fetch_google_events(days_ahead=days, days_back=back, **cfg)
     if s["kind"] == "caldav":
         cfg = {k: v for k, v in cfg.items() if k in ("url", "username", "password")}
-        return caldav_sync.fetch_caldav_events(days_ahead=days, days_back=back, **cfg)
+        return [{**e, "source_id": s["id"]} for e in caldav_sync.fetch_caldav_events(days_ahead=days, days_back=back, **cfg)]
     if s["kind"] == "ics":
         return ics_feed.fetch_ics_events(days_ahead=days, days_back=back, label=s["label"], **cfg)
     return []
@@ -60,10 +64,12 @@ def _fetch_source(s: dict, days: int, back: int) -> list:
 
 def _refresh(s: dict, days: int, back: int, key):
     from ..services import sync_status
+    gen = _GEN[0]
     try:
         got = _fetch_source(s, days, back)
         with _SRC_LOCK:
-            _SRC_CACHE[key] = {"at": _time.time(), "data": got, "busy": False}
+            if gen == _GEN[0]:
+                _SRC_CACHE[key] = {"at": _time.time(), "data": got, "busy": False}
         sync_status.mark(f"cal:{s['id']}", True, len(got), label=s["label"])
     except Exception as e:
         with _SRC_LOCK:
@@ -91,9 +97,11 @@ def _source_events(s: dict, days: int, back: int) -> list:
                 c["busy"] = True
                 threading.Thread(target=_refresh, args=(s, days, back, key), daemon=True).start()
             return [dict(e) for e in c["data"]]
+    gen = _GEN[0]
     got = _fetch_source(s, days, back)             # nothing usable yet: fetch now (raises on failure, caller reports it)
     with _SRC_LOCK:
-        _SRC_CACHE[key] = {"at": _time.time(), "data": got, "busy": False}
+        if gen == _GEN[0]:
+            _SRC_CACHE[key] = {"at": _time.time(), "data": got, "busy": False}
         for k in [k for k, v in _SRC_CACHE.items() if now - v["at"] > _STALE_OK]:
             _SRC_CACHE.pop(k, None)
     return [dict(e) for e in got]
@@ -250,8 +258,10 @@ def _add_local_event(ev: "NewEvent") -> dict:
 
 @router.post("/events")
 def add_event(ev: NewEvent):
-    cache_clear()
-    return _add_event(ev)
+    try:
+        return _add_event(ev)
+    finally:
+        cache_clear()                 # after the write: a wall poll during it must not put the old list back
 
 
 def _add_event(ev: NewEvent):
@@ -271,7 +281,7 @@ def _add_event(ev: NewEvent):
         try:
             res = caldav_sync.create_caldav_event(cfg["url"], cfg["username"], cfg["password"], ev.title,
                                                   ev.start, ev.end, calendar_name=calname or None,
-                                                  all_day=ev.all_day, description=ev.description, location=ev.location)
+                                                  all_day=ev.all_day, description=ev.description, location=ev.location, recurrence=ev.recurrence)
             return {"id": res.get("uid"), "target": "icloud", "calendar": calname}
         except Exception as e:
             local = _add_local_event(ev)
@@ -292,10 +302,10 @@ def _add_event(ev: NewEvent):
     return _add_local_event(ev)
 
 
-def _caldav_cfg():
-    """Return the first connected CalDAV source's credentials, or None."""
+def _caldav_cfg(source_id: int | None = None):
+    """The CalDAV account an event came from (the first one if the page didn't say), or None."""
     with get_db() as conn:
-        row = conn.execute("SELECT config FROM cal_sources WHERE kind='caldav' LIMIT 1").fetchone()
+        row = conn.execute("SELECT config FROM cal_sources WHERE kind='caldav' AND id=COALESCE(?, id) LIMIT 1", (source_id,)).fetchone()
     return json.loads(row["config"]) if row else None
 
 
@@ -308,31 +318,46 @@ class EditEvent(BaseModel):
     description: str | None = None
     recurrence: str | None = None
     target: str = "google"   # "google" | "icloud"
+    source_id: int | None = None       # iCloud: which account
+    orig_start: str | None = None      # iCloud: the times that were on screen, so "only the title changed" is known
+    orig_end: str | None = None
 
 
 @router.put("/events")
 def edit_event(ev: EditEvent):
-    cache_clear()
+    try:
+        return _edit_event(ev)
+    finally:
+        cache_clear()
+
+
+def _edit_event(ev: EditEvent):
     if ev.target == "google":
         return google_sync.update_google_event(ev.event_id, ev.title, ev.start, ev.end,
                                                recurrence=ev.recurrence, color=ev.color,
                                                description=ev.description)
     if ev.target == "icloud":
-        cfg = _caldav_cfg()
+        cfg = _caldav_cfg(ev.source_id)
         if not cfg:
             return {"error": "no iCloud source connected"}
         return caldav_sync.update_caldav_event(cfg["url"], cfg["username"], cfg["password"],
-                                               ev.event_id, ev.title, ev.start, ev.end)
+                                               ev.event_id, ev.title, ev.start, ev.end, ev.orig_start, ev.orig_end)
     return {"error": "unknown target"}
 
 
 @router.delete("/events/{event_id}")
-def delete_event(event_id: str, target: str = "google"):
-    cache_clear()
+def delete_event(event_id: str, target: str = "google", source_id: int | None = None):
+    try:
+        return _delete_event(event_id, target, source_id)
+    finally:
+        cache_clear()
+
+
+def _delete_event(event_id: str, target: str, source_id: int | None):
     if target == "google":
         return google_sync.delete_google_event(event_id)
     if target == "icloud":
-        cfg = _caldav_cfg()
+        cfg = _caldav_cfg(source_id)
         if not cfg:
             return {"error": "no iCloud source connected"}
         return caldav_sync.delete_caldav_event(cfg["url"], cfg["username"], cfg["password"], event_id)

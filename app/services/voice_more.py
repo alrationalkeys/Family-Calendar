@@ -145,7 +145,7 @@ def parse_when(low: str, today: datetime.date | None = None, now: datetime.datet
                 else:
                     d = num(g[0])
                     mo = today.month if d >= today.day else (today.month % 12) + 1
-                y = today.year
+                y = today.year + (1 if kind == "d" and mo < today.month else 0)      # "the 5th" said in late December
                 cand = datetime.date(y, mo, d)
                 if cand < today:
                     cand = datetime.date(y + 1, mo, d) if kind != "d" else cand
@@ -329,7 +329,8 @@ def complete(text: str):
                 row = conn.execute("SELECT recurrence FROM todos WHERE id=?", (iid,)).fetchone()
                 if row and row["recurrence"]:
                     return f"{title} repeats. To delete it, hold it on the screen and pick Delete."
-                conn.execute("DELETE FROM todos WHERE id=?", (iid,))
+            from ..routers.todos import delete as todo_delete
+            todo_delete(iid)                          # also in Reminders, when it came from there
             return f"Removed {title} from the to-do list."
         from ..routers.todos import toggle as todo_toggle
         r = todo_toggle(iid, complete=True)

@@ -120,7 +120,7 @@ Wall: http://localhost:8000/  ·  Phone: http://localhost:8000/phone.html
   (settings key `routines_converted`). Thermostats stay packaged (peak save/restore).
   'Then wait…' steps: minutes = delay in the same run (mode restart); until a time / sunrise / sunset / motion quiet =
   a separate trigger in the same automation (trigger ids part0..N + choose), because HA cancels wait_for_trigger on every
-  automation reload. Next-morning parts skip day/date checks. Saved routines are rebuilt once with the current builder (flag routines_v5; bump to rebuild again; v5 = one step per light with continue_on_error, so a dead light never stops the rest). Motion (not door) routines with a `between` window also trigger 1 min after the window opens if the sensor is already on; "off when quiet" parts get 3 h of grace past the window end (occupancy that stayed on from before the window never makes a fresh change). Next-morning parts check yesterday's day/date; ifoff = "none of the first part's lights on"; Leaving with a door/garage open waits up to 5 min for it to shut, then arms (another button cancels; phones get a push if it never could); /api/ha/mode only counts as a tap for source wall|phone.
+  automation reload. Next-morning parts skip day/date checks. Saved routines are rebuilt once with the current builder (flag routines_v5; bump to rebuild again; now v6 = device/alarm/arrive triggers carry `not_from: unavailable, unknown`; v5 = one step per light with continue_on_error, so a dead light never stops the rest). Motion (not door) routines with a `between` window also trigger 1 min after the window opens if the sensor is already on; "off when quiet" parts get 3 h of grace past the window end (occupancy that stayed on from before the window never makes a fresh change). Next-morning parts check yesterday's day/date; ifoff = "none of the first part's lights on"; Leaving with a door/garage open waits up to 5 min for it to shut, then arms (another button cancels; phones get a push if it never could); /api/ha/mode only counts as a tap for source wall|phone.
   Thermostat schedule = any number of slots {at, days, targets (climate ids), heat, cool}: `services/thermo_sched.py`,
   `GET/POST /api/ha/thermostat-schedule`. Saved into HA as `script.fhs_thermostat_now` (per thermostat, the latest slot
   looking back over the week; auto -> low/high) + automation `fhs_thermostat_slots` (fires at each slot time, not during
@@ -331,6 +331,21 @@ trash pickup) via `/api/sources/ics`. Parsed by stdlib, merged into the calendar
 - Game day: one light celebration at a time (`_FLASH_LOCK`); the status-bar score is held back by gameDelay too (`_held`).
 - Each house-watch check runs in its own try (`watch.TICK_ERRORS`, shown in diagnostics).
 - Diagnostics never list device_tracker / person / zone / geocoded entities; IPs and URL passwords are blanked.
+
+## Audit notes (Dec 29, 2026: third audit)
+- Peak routine (`docs/ha/peak_thermostat.yaml`): each thermostat is marked `["done"]` in `input_text.peak_saved` once it is really back on;
+  `peak_active` clears only when both are done (or were off), retried every 5 min for up to 4 h, `continue_on_error` throughout. Tested in a real
+  HA engine (pip `homeassistant`, fake climate services) with a thermostat that errors. The Dec 18 "guard switched it off" race did NOT reproduce
+  there, so its cause is unproven. `watch._off_tick`: a thermostat switched off 2+ h in a room 2 deg under the schedule's heat -> one push/day.
+- `ha_svc.toggle(eid, to)`: pages send what the tap meant (open|close|lock|unlock); it opens only from exactly `closed`, unlocks only from `locked`.
+- `ha_svc.voice_block(tile)`: voice/AI refuse scenes, scripts and relay plugs that could unlock, open or disarm (looks inside the scene's config).
+- iCloud: dates come back as local time; editing a repeating event changes its title only (day/time -> "use the iPhone Calendar app"); new repeats
+  get an RRULE; edits/deletes go to the account the event came from (`source_id`). Reminders: rename / re-date / delete are pushed upstream too,
+  and ticking a repeating one moves it on (`handle_rrule=True`). `cache_clear()` runs after a write, and a fetch begun before it is discarded.
+- Village `away` lasts across days until I'm home, a disarm (`display_svc.on_alarm` -> `village.came_home`), or a phone home on a later day.
+- Alarm.com cameras never go unavailable: `offline_watch._unreachable` reads their `_trouble` sensor (CameraNotReachable). An unavailable panel means
+  Alarm.com is down, so outdoor_power stays quiet. Doorbell ignores trouble/person/... sensors and HA restarts.
+- Phone app reloads itself on return when it's a new day or the server was updated (`freshCheck`), never over half-typed text.
 
 ## Conventions
 - Keep the no-build-step frontend (no React/bundler) — simplicity is the point.

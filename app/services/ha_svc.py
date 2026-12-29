@@ -808,19 +808,74 @@ def call_service(domain: str, service: str, entity_id: str = "", extra: dict = N
         return {"ok": False, "reason": "can't reach Home Assistant"}
 
 
-def toggle(entity_id: str) -> dict:
-    """Smart toggle for the common domains, picking the right service per domain."""
+# Said out loud, some things must never happen: unlocking, opening the garage, disarming. A scene or script can do any
+# of them under a harmless name ("Arrive"), so look inside it, not just at what it's called.
+_NO_VOICE = re.compile(r"unlock|disarm|open[ _].*(garage|gate|door)|(garage|gate|door).*[ _]open(?!er)", re.I)
+_NO_VOICE_SWITCH = re.compile(r"garage.*(door|opener)|\bgate\b|\block\b|unlock|\balarm\b|disarm|siren", re.I)
+
+
+def voice_block(t: dict) -> str | None:
+    """Why this scene / script / plug can't be run by voice, or None when it's fine."""
+    eid, name = t.get("entity_id", ""), str(t.get("name") or "")
+    dom, txt = eid.split(".", 1)[0], (eid.split(".", 1)[-1] + " " + name).replace("_", " ")
+    if dom == "switch":
+        return "it looks like it opens or disarms something" if _NO_VOICE_SWITCH.search(txt) else None
+    if dom not in ("scene", "script"):
+        return None
+    no = "it could unlock, open or disarm something"
+    if _NO_VOICE.search(txt):
+        return no
+    if demo_mode():
+        return None
+    try:
+        attrs = (_request(f"/api/states/{eid}") or {}).get("attributes") or {}
+    except Exception:
+        return "I couldn't check what it does"
+    if dom == "scene":
+        guarded = [e for e in attrs.get("entity_id") or [] if str(e).split(".")[0] in ("lock", "cover", "alarm_control_panel")]
+        if not guarded:
+            return None
+        try:
+            ents = (_request(f"/api/config/scene/config/{attrs.get('id')}") or {}).get("entities") or {}
+        except Exception:
+            return no
+        for e in guarded:
+            v = ents.get(e)
+            st = str(v.get("state") if isinstance(v, dict) else v)
+            if not (st in ("locked", "closed") or st.startswith("armed")):
+                return no
+        return None
+    try:
+        body = json.dumps(_request(f"/api/config/script/config/{eid.split('.', 1)[1]}") or {})
+    except Exception:
+        return None                                # a script from a YAML file: its name is all we can see (checked above)
+    return no if re.search(r"lock\.(unlock|open)|cover\.(open|toggle|set_)|alarm_disarm|scene\.|\"(script|automation)\.", body) else None
+
+
+def toggle(entity_id: str, to: str | None = None) -> dict:
+    """Smart toggle for the common domains, picking the right service per domain. For a garage door or a lock the page
+    says what the person meant (`to`: open|close|lock|unlock), and opening / unlocking only ever happens from a state we
+    are sure of: a tap that meant "close" must never open the garage because the state didn't come through."""
     domain = entity_id.split(".", 1)[0]
     if domain in ("light", "switch", "fan", "media_player"):
         return call_service(domain, "toggle", entity_id)
     if domain == "cover":
         # covers have no 'toggle'; decide from current state
         cur = _current_state(entity_id)
-        svc = "close_cover" if cur in ("open", "opening") else "open_cover"
+        if to == "close" or (to != "open" and cur in ("open", "opening", "closing")):
+            svc = "close_cover"
+        elif cur == "closed":
+            svc = "open_cover"
+        else:
+            return {"ok": False, "reason": "it isn't saying whether it's open or closed. Try again in a moment"}
         return call_service("cover", svc, entity_id)
     if domain == "lock":
         cur = _current_state(entity_id)
-        svc = "unlock" if cur == "locked" else "lock"
+        svc = "unlock" if cur == "locked" and to != "lock" else "lock"
+        if to == "unlock" and cur not in ("locked", "unlocked"):
+            return {"ok": False, "reason": "it isn't saying whether it's locked. Try again in a moment"}
+        if to == "unlock" and cur == "unlocked":
+            return {"ok": True}
         return call_service("lock", svc, entity_id)
     if domain in ("scene", "script"):
         return call_service(domain, "turn_on", entity_id)

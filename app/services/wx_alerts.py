@@ -13,6 +13,7 @@ Settings: wxAlerts (bool), rainCheck (bool). Location = the weather default (Soc
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.request
 
@@ -58,7 +59,9 @@ def alerts(force: bool = False) -> list:
                 continue
             big = sev in ("Severe", "Extreme") or any(b in ev.lower() for b in _BIG)
             kind = next((k for k in CHECKLIST if k in ev.lower()), None)
-            out.append({"id": p.get("id") or f.get("id"), "event": ev, "severity": sev, "big": big,
+            # every update of the same storm comes as a new alert with a new id; its VTEC event number stays the same
+            v = re.search(r"/[A-Z]\.[A-Z]{3}\.(\w{4}\.\w{2}\.\w\.\d{4})\.", " ".join((p.get("parameters") or {}).get("VTEC") or []))
+            out.append({"id": v.group(1) if v else p.get("id") or f.get("id"), "event": ev, "severity": sev, "big": big,
                         "headline": p.get("headline") or ev, "expires": p.get("ends") or p.get("expires"),
                         "description": (p.get("description") or "")[:1500], "instruction": (p.get("instruction") or "")[:800],
                         "checklist": CHECKLIST.get(kind, [])})

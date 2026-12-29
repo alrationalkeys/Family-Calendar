@@ -252,7 +252,7 @@ def list_all() -> dict:
         row = {"entity_id": s["entity_id"], "name": a.get("friendly_name") or s["entity_id"],
                "on": s.get("state") == "on", "last": a.get("last_triggered"), "about": "", "id": str(a.get("id") or "")}
         (mine if row["id"].startswith("fhu_") else other).append(row)
-    upgrade = not ha_svc.demo_mode() and not _flag_get("routines_v5")      # bump to rebuild every saved routine once
+    upgrade = not ha_svc.demo_mode() and not _flag_get("routines_v6")      # bump to rebuild every saved routine once
     for r in mine[:40]:
         spec = _MINE.get(r["id"]) if ha_svc.demo_mode() else (get_routine(r["id"]).get("spec"))
         if upgrade and spec:
@@ -263,7 +263,7 @@ def list_all() -> dict:
         r["about"] = summary(spec, names) if spec else "Changed in Home Assistant; edit it there."
         r["editable"] = bool(spec)
     if upgrade:
-        _flag_set("routines_v5")
+        _flag_set("routines_v6")
     if other:
         groups.append({"key": "other", "title": "Made in Home Assistant", "blurb": "Routines created in the Home Assistant app.",
                        "installed": True, "status": [], "automations": other, "settings": []})
@@ -454,6 +454,9 @@ def _notify_services() -> list:
     return []
 
 
+_GONE = ["unavailable", "unknown"]      # a device coming back after a Home Assistant restart isn't it "closing" or "disarming"
+
+
 def build(spec: dict) -> dict:
     """Builder spec -> Home Assistant automation config. Raises ValueError with a plain message."""
     w = spec.get("when") or {}
@@ -473,6 +476,8 @@ def build(spec: dict) -> dict:
         if not _ID.match(e) or e.split(".")[0] not in ("binary_sensor", "cover", "lock", "light", "switch", "media_player"):
             raise ValueError("Pick the door, sensor or device")
         trig = {"trigger": "state", "entity_id": e, "to": str(w.get("to") or "on")}
+        if e.split(".")[0] != "binary_sensor":
+            trig["not_from"] = _GONE
         mins = max(0, min(240, int(w.get("for") or 0)))
         if mins and trig["to"] in ("off", "closed"):
             trig["for"] = {"minutes": mins}
@@ -481,7 +486,7 @@ def build(spec: dict) -> dict:
         if p:
             if not p.startswith("person."):
                 raise ValueError("Pick a person")
-            trig = {"trigger": "state", "entity_id": p, "to": "home"} if t == "arrive" else {"trigger": "state", "entity_id": p, "from": "home"}
+            trig = {"trigger": "state", "entity_id": p, "to": "home", "not_from": _GONE} if t == "arrive" else {"trigger": "state", "entity_id": p, "from": "home"}
         else:
             trig = {"trigger": "numeric_state", "entity_id": "zone.home", "above": 0} if t == "arrive" \
                 else {"trigger": "numeric_state", "entity_id": "zone.home", "below": 1}
@@ -490,9 +495,9 @@ def build(spec: dict) -> dict:
         if to not in ("armed_home", "armed_away", "armed_night", "disarmed", "triggered"):
             raise ValueError("Pick what the alarm does")
         e = str(w.get("entity") or "")
-        trig = {"trigger": "state", "entity_id": e, "to": to} if _ID.match(e) and e.startswith("alarm_control_panel.") \
+        trig = {"trigger": "state", "entity_id": e, "to": to, "not_from": _GONE} if _ID.match(e) and e.startswith("alarm_control_panel.") \
             else {"trigger": "state", "entity_id": [s["entity_id"] for s in _states() if s["entity_id"].startswith("alarm_control_panel.")
-                                                    and not ha_svc.is_blink(s["entity_id"], s.get("attributes"))] or "alarm_control_panel.none", "to": to}
+                                                    and not ha_svc.is_blink(s["entity_id"], s.get("attributes"))] or "alarm_control_panel.none", "to": to, "not_from": _GONE}
     else:
         raise ValueError("Pick when it should happen")
 

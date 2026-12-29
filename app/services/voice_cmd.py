@@ -905,6 +905,9 @@ def _interpret(text: str, use_ai: bool = True, ai_down: bool = False) -> dict:
             scene = None
     wants_scene = scene and (explicit_run or not (w & ON_WORDS or w & OFF_WORDS))
     if scene and wants_scene and not q:
+        why = ha_svc.voice_block(scene)
+        if why:
+            return {"ok": False, "say": f"I can't run {scene['name']} by voice because {why}. Tap it on the screen instead."}
         ha_svc.toggle(scene["entity_id"])
         return {"ok": True, "say": f"Running {scene['name']}.", "refresh": True}
 
@@ -954,6 +957,9 @@ def _interpret(text: str, use_ai: bool = True, ai_down: bool = False) -> dict:
             dev = None                      # "turn off the kitchen and the porch", "dim to 30%": let the AI do it
         if dev:
             dom = dev["domain"]
+            why = ha_svc.voice_block(dev)
+            if why:
+                return {"ok": False, "say": f"I can't switch {dev['name']} by voice because {why}. Tap it on the screen instead."}
             if dom in ("light", "switch", "fan", "media_player"):
                 ha_svc.call_service(dom, "turn_on" if on else "turn_off", dev["entity_id"])
                 verb = "Turning on" if on else "Turning off"

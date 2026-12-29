@@ -42,12 +42,25 @@ def _watched(states: list) -> list:
     return out
 
 
+def _unreachable(states: list) -> set:
+    """Alarm.com cameras never go "unavailable" when they lose Wi-Fi or power (BackyardFL, Nov 28, stayed "idle"): only
+    their Trouble sensor turns on, with trouble type CameraNotReachable. Returns those cameras' ids."""
+    out = set()
+    for s in states:
+        eid = s.get("entity_id", "")
+        if eid.startswith("binary_sensor.") and eid.endswith("_trouble") and s.get("state") == "on" \
+                and "notreachable" in str((s.get("attributes") or {}).get("trouble_types", "")).lower():
+            out.add("camera." + eid[len("binary_sensor."):-len("_trouble")])
+    return out
+
+
 def tick(settings: dict, states: list, push):
     if settings.get("offlineAlert", True) is False or not states:
         _S["down"].clear()
         return
     now = time.time()
-    panels = [s for s in states if s.get("entity_id", "").startswith("alarm_control_panel.")]
+    panels = [s for s in _watched(states) if s["entity_id"].startswith("alarm_control_panel.")]      # not Blink's own on/off
+    lost = _unreachable(states)
     if any(str(s.get("state", "")).startswith("armed") for s in panels):
         _S["armed_at"] = now
     # the panel itself going dark hides the armed state: trust what we saw in the last 15 minutes
@@ -63,7 +76,7 @@ def tick(settings: dict, states: list, push):
     fresh, back = [], []
     for st in _watched(states):
         eid = st["entity_id"]
-        if st.get("state") == "unavailable":
+        if st.get("state") == "unavailable" or eid in lost:
             new_here = eid not in _S["down"]
             since = _S["down"].setdefault(eid, now)
             if first and new_here:

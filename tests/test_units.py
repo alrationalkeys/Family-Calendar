@@ -654,3 +654,273 @@ def test_thermostat_left_off_when_peak_ends():
               {"entity_id": "climate.office", "state": "off", "last_changed": t(7, 30)}]       # someone turned it off: fine
     assert left_off_after_peak(states, now) == ["climate.upstairs_thermostat"]
     assert left_off_after_peak(states, datetime(2026, 12, 18, 9, 5)) == []      # give the routine 10 minutes first
+
+
+# ---- December 2026 audit -------------------------------------------------------------------------------------------
+def test_a_tap_to_close_never_opens_the_garage(monkeypatch):
+    from app.services import ha_svc
+    calls, state = [], {"v": ""}
+    monkeypatch.setattr(ha_svc, "_current_state", lambda e: state["v"])
+    monkeypatch.setattr(ha_svc, "call_service", lambda d, s, e="", x=None: calls.append(s) or {"ok": True})
+    for v in ("", "unavailable", "unknown", "closing"):              # the state didn't come through / already on its way down
+        state["v"] = v
+        ha_svc.toggle("cover.garage"); ha_svc.toggle("cover.garage", "close")
+        assert v == "closing" or ha_svc.toggle("cover.garage", "open")["ok"] is False
+    assert "open_cover" not in calls
+    state["v"] = "closed"; ha_svc.toggle("cover.garage", "close"); assert calls[-1] == "close_cover"      # stale tile
+    ha_svc.toggle("cover.garage", "open"); assert calls[-1] == "open_cover"
+    calls.clear(); state["v"] = "locked"
+    ha_svc.toggle("lock.front", "lock"); assert calls == ["lock"]          # it auto-locked meanwhile: "lock" never unlocks
+    ha_svc.toggle("lock.front", "unlock"); assert calls[-1] == "unlock"
+    state["v"] = ""; assert ha_svc.toggle("lock.front", "unlock")["ok"] is False
+
+
+def test_voice_cannot_open_or_unlock_through_a_scene(monkeypatch):
+    from app.services import ha_svc
+    api = {"/api/states/scene.arrive": {"attributes": {"id": "1", "entity_id": ["lock.front", "light.a"]}},
+           "/api/config/scene/config/1": {"entities": {"lock.front": {"state": "unlocked"}, "light.a": "on"}},
+           "/api/states/scene.go_to_sleep": {"attributes": {"id": "2", "entity_id": ["lock.front", "alarm_control_panel.p"]}},
+           "/api/config/scene/config/2": {"entities": {"lock.front": {"state": "locked"}, "alarm_control_panel.p": "armed_night"}},
+           "/api/states/scene.movie": {"attributes": {"id": "3", "entity_id": ["light.a"]}},
+           "/api/states/script.hello": {"attributes": {}},
+           "/api/config/script/config/hello": {"sequence": [{"action": "cover.open_cover"}]}}
+    monkeypatch.setattr(ha_svc, "demo_mode", lambda: False)
+    monkeypatch.setattr(ha_svc, "_request", lambda p, **k: api[p])
+    b = lambda e, n: ha_svc.voice_block({"entity_id": e, "name": n})
+    assert b("scene.arrive", "Arrive") and b("script.hello", "Hello") and b("scene.x", "Unlock front door")
+    assert b("script.open_garage", "Open garage") and b("switch.relay", "Garage Door Opener")
+    assert not b("scene.go_to_sleep", "Go to sleep") and not b("scene.movie", "Movie time") and not b("switch.g", "Garage lights")
+
+
+def test_offline_alert_sees_alarm_com_camera_trouble(monkeypatch):
+    from app.services import offline_watch as ow
+    ow._S.update(down={}, told={}, armed_at=0.0, was_armed=None, panel_back=0.0)
+    clock = [1000.0]; monkeypatch.setattr(ow.time, "time", lambda: clock[0]); pushes = []
+    def house(trouble, alarm="armed_away"):
+        return [{"entity_id": "alarm_control_panel.panel", "state": alarm},
+                {"entity_id": "camera.backyardfl", "state": "idle", "attributes": {"friendly_name": "BackyardFL"}},
+                {"entity_id": "binary_sensor.backyardfl_trouble", "state": trouble, "attributes": {"trouble_types": ["CameraNotReachable"]}}]
+    ow.tick({}, house("off"), lambda t, g: pushes.append(t))
+    for _ in range(4):
+        clock[0] += 60; ow.tick({}, house("on"), lambda t, g: pushes.append(t))
+    assert len(pushes) == 1 and "BackyardFL" in pushes[0]
+
+
+def test_an_alarm_com_outage_is_not_a_tripped_outlet(monkeypatch):
+    from app.services import outdoor_power as op
+    op._S.update(since=0.0, told=False, names=[], watched=set())
+    clock = [1000.0]; monkeypatch.setattr(op.time, "time", lambda: clock[0]); pushes = []
+    st = [{"entity_id": f"light.{n}", "state": "unavailable", "attributes": {"friendly_name": n}} for n in ("porch_light", "driveway_light")]
+    st += [{"entity_id": f"light.k{i}", "state": "on"} for i in range(9)] + [{"entity_id": "alarm_control_panel.panel", "state": "unavailable"}]
+    for _ in range(5):
+        clock[0] += 60; op.tick({}, st, lambda t, g: pushes.append(t))
+    assert pushes == []
+
+
+def test_only_a_real_press_rings_the_doorbell(monkeypatch):
+    from app.services import doorbell, ha_svc
+    rung = []
+    monkeypatch.setattr(doorbell, "_fanout", lambda *a: rung.append(a)); monkeypatch.setattr(ha_svc, "is_blink", lambda *a: False)
+    s = lambda v, n="Front Doorbell": {"state": v, "attributes": {"friendly_name": n}}
+    doorbell._cooldown.clear()
+    doorbell.on_state("event.front_doorbell", s("unavailable"), s("2026-12-29T01:00:00"), {})          # HA restarted
+    doorbell.on_state("event.front_doorbell", s("2026-12-29T01:00:00"), s("unavailable"), {})
+    doorbell.on_state("binary_sensor.front_doorbell_trouble", s("off", "Front Doorbell Trouble"), s("on", "Front Doorbell Trouble"), {})
+    doorbell.on_state("binary_sensor.fd_person", s("off", "Front Doorbell Person Detected"), s("on", "Front Doorbell Person Detected"), {})
+    import time; time.sleep(0.05); assert rung == []
+    doorbell.on_state("binary_sensor.front_door_doorbell", s("off"), s("on"), {})
+    time.sleep(0.05); assert len(rung) == 1
+
+
+def test_washer_done_survives_a_dropout(monkeypatch):
+    from app.services import laundry, house_report
+    said = []
+    monkeypatch.setattr(laundry, "_announce", lambda *a, **k: said.append(a[0])); monkeypatch.setattr(house_report, "bump", lambda m: None)
+    laundry._last.clear(); laundry._before.clear()
+    s = lambda v: {"state": v, "attributes": {"friendly_name": "Washer Machine State"}}
+    eid = "sensor.washer_laundry_machine_state"
+    laundry.on_state(eid, s("Run"), s("unavailable")); laundry.on_state(eid, s("unavailable"), s("End of Cycle"))
+    import time; time.sleep(0.05); assert said == ["washer"]
+
+
+def test_panel_dropout_does_not_put_the_house_to_bed(monkeypatch):
+    from app.services import display_svc as d
+    slept = []
+    monkeypatch.setattr(d, "enter_sleep", lambda *a: slept.append(1)); monkeypatch.setattr(d, "_stay_counts_as_bedtime", lambda *a: True)
+    monkeypatch.setitem(d._state, "alarm", "armed_home")
+    d.on_alarm("unavailable", "armed_home"); d.on_alarm("armed_home", "unavailable")
+    assert slept == []
+
+
+def test_village_stays_shut_for_a_whole_trip(monkeypatch):
+    """Away for a week: the "away" mark used to vanish at 6 AM, so the village opened at sunset in an empty house."""
+    from app.services import village
+    night = ["2026-12-20"]
+    monkeypatch.setattr(village, "_night", lambda: night[0]); monkeypatch.setattr(village, "_get", lambda *a, **k: "ok")
+    monkeypatch.setattr(village, "_evening_now", lambda: True); monkeypatch.setattr(village, "_bedtime_now", lambda: False)
+    monkeypatch.setattr(village, "_settings", lambda: {}); monkeypatch.setattr(village, "_daytime", lambda: False)
+    village._auto({"away": None, "opened": None, "closed": None})
+    assert village.close_for_night("left the house", night=False)
+    night[0] = "2026-12-23"
+    assert not village.open_for_evening("outside lights on")
+    village.came_home()                                          # alarm disarmed
+    assert village.open_for_evening("outside lights on")
+    village._auto({"away": None, "opened": None})
+
+
+def test_routines_ignore_devices_coming_back_from_a_restart():
+    from app.services import automations
+    say = [{"type": "say", "message": "hi"}]
+    a = automations.build({"name": "x", "when": {"type": "device", "entity": "cover.garage", "to": "closed"}, "do": say})
+    t = (a.get("triggers") or a.get("trigger"))[0]
+    assert t["to"] == "closed" and t["not_from"] == ["unavailable", "unknown"]
+
+
+def test_thermostat_run_times_use_the_moment_heating_started():
+    from datetime import datetime
+    from app.services import timeline
+    t0 = datetime(2026, 12, 20).astimezone(); t1 = datetime(2026, 12, 21).astimezone()
+    at = lambda h, m=0: datetime(2026, 12, 20, h, m).astimezone().isoformat()
+    row = lambda h, m, act: {"state": "heat", "last_changed": at(0), "last_updated": at(h, m), "attributes": {"hvac_action": act}}
+    assert timeline._spans([row(0, 0, "idle"), row(10, 0, "heating"), row(10, 20, "idle")], "climate", t0, t1) == [[600.0, 620.0, "heat"]]
+
+
+def test_thermostat_off_in_a_cold_house_is_told():
+    from datetime import datetime
+    from app.services.watch import off_and_cold, _due
+    now = datetime(2026, 12, 27, 14, 0)
+    st = lambda e, mode, temp: {"entity_id": e, "state": mode, "last_changed": datetime(2026, 12, 26, 18, 46).astimezone().isoformat(),
+                                "attributes": {"current_temperature": temp, "friendly_name": "Downstairs Thermostat"}}
+    want = {"climate.d": (65, 70)}
+    assert off_and_cold([st("climate.d", "off", 60)], now, want) == [("climate.d", "Downstairs", 60)]
+    assert not off_and_cold([st("climate.d", "off", 66)], now, want) and not off_and_cold([st("climate.d", "heat", 60)], now, want)
+    from datetime import date
+    assert _due(datetime(2026, 12, 27, 22, 33), "22:30") == date(2026, 12, 27)       # a slow minute can't skip it
+    assert _due(datetime(2026, 12, 28, 0, 3), "23:58") == date(2026, 12, 27) and _due(datetime(2026, 12, 27, 22, 41), "22:30") is None
+
+
+def test_same_storm_is_pushed_once(monkeypatch):
+    import io, json
+    from app.services import wx_alerts as wx
+    n = [0]
+    def feed(req, timeout=0):
+        n[0] += 1
+        return io.BytesIO(json.dumps({"features": [{"properties": {"id": f"urn:{n[0]}", "event": "Flood Warning", "severity": "Severe", "headline": "h",
+                                                                   "parameters": {"VTEC": ["/O.CON.KILM.FL.W.0012.261229T0000Z-261230T0000Z/"]}}}]}).encode())
+    monkeypatch.setattr(wx.urllib.request, "urlopen", feed)
+    pushes = []; wx._PUSHED.clear(); wx._PUSHED["_loaded"] = 1
+    for _ in range(3):
+        wx._CACHE["at"] = 0; wx.tick(lambda t, g: pushes.append(t), {})
+    assert n[0] == 3 and len(pushes) == 1
+    wx._PUSHED.clear(); wx._CACHE.update(at=0, data=[])
+
+
+def _vevent(extra="", start="DTSTART;TZID=America/New_York:20260901T170000", end="DTEND;TZID=America/New_York:20260901T180000"):
+    from icalendar import Calendar
+    return Calendar.from_ical(f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VEVENT\r\nUID:u1\r\nSUMMARY:Piano\r\n{start}\r\n{end}\r\n{extra}END:VEVENT\r\nEND:VCALENDAR\r\n")
+
+
+def _icloud(monkeypatch, cal):
+    from app.services import caldav_sync
+    class Ev:
+        icalendar_instance = cal
+        saved = False
+        def save(self): Ev.saved = True
+    monkeypatch.setattr(caldav_sync.caldav, "DAVClient", lambda **k: type("C", (), {"principal": lambda s: None})())
+    monkeypatch.setattr(caldav_sync, "_find_event", lambda p, u: Ev())
+    return caldav_sync, Ev
+
+
+def test_editing_a_repeating_icloud_event_keeps_the_series(monkeypatch):
+    import pytest; pytest.importorskip("caldav")
+    cal = _vevent("RRULE:FREQ=WEEKLY\r\n")
+    sync, ev = _icloud(monkeypatch, cal)
+    tapped = dict(orig_start="2026-12-29T17:00:00", orig_end="2026-12-29T18:00:00")
+    r = sync.update_caldav_event("u", "n", "p", "u1", "Piano lesson", "2026-12-29T17:00:00", "2026-12-29T18:00:00", **tapped)
+    txt = cal.to_ical().decode()
+    assert "SUMMARY:Piano lesson" in txt and "20260901T170000" in txt and "20261229" not in txt and "warning" not in r and ev.saved
+    r = sync.update_caldav_event("u", "n", "p", "u1", "Piano lesson", "2026-12-30T17:00:00", "2026-12-30T18:00:00", **tapped)
+    assert r["warning"] and "202612" not in cal.to_ical().decode()
+
+
+def test_editing_icloud_all_day_and_timed_events(monkeypatch):
+    import pytest; pytest.importorskip("caldav")
+    cal = _vevent(start="DTSTART;VALUE=DATE:20261228", end="DTEND;VALUE=DATE:20261229")
+    sync, _ = _icloud(monkeypatch, cal)
+    sync.update_caldav_event("u", "n", "p", "u1", "Trip", "2026-12-29", "2026-12-31", "2026-12-28", "2026-12-29")
+    txt = cal.to_ical().decode()
+    assert "DTSTART;VALUE=DATE:20261229\r\n" in txt and "DTEND;VALUE=DATE:20261231\r\n" in txt
+    cal = _vevent(); sync, _ = _icloud(monkeypatch, cal)
+    sync.update_caldav_event("u", "n", "p", "u1", None, "2026-12-29T09:00:00", "2026-12-29T10:00:00", "2026-09-01T17:00:00", "2026-09-01T18:00:00")
+    assert cal.walk("VEVENT")[0]["dtstart"].dt.tzinfo is not None and "SUMMARY:Piano" in cal.to_ical().decode()
+
+
+def test_new_repeating_icloud_event_repeats_there(monkeypatch):
+    import pytest; pytest.importorskip("caldav")
+    from app.services import caldav_sync
+    sent = []
+    cal = type("K", (), {"name": "Family", "save_event": lambda s, i: sent.append(i)})()
+    monkeypatch.setattr(caldav_sync.caldav, "DAVClient", lambda **k: type("C", (), {"principal": lambda s: type("P", (), {"calendars": lambda s: [cal]})()})())
+    caldav_sync.create_caldav_event("u", "n", "p", "Piano, Ella", "2026-12-29T17:00:00", "2026-12-29T18:00:00", recurrence="weekly;until=2027-05-30")
+    assert "RRULE:FREQ=WEEKLY;UNTIL=20270530T235959\n" in sent[0] and "SUMMARY:Piano\\, Ella" in sent[0]
+
+
+def test_reminder_edit_keeps_its_time_of_day():
+    import pytest; pytest.importorskip("icalendar")
+    from datetime import date, datetime
+    from icalendar import Todo
+    from app.services.reminders_sync import apply_edit
+    t = Todo(); t.add("summary", "a"); t.add("due", datetime(2026, 12, 29, 9, 30))
+    apply_edit(t, "b", "2027-01-02")
+    assert str(t["summary"]) == "b" and t["due"].dt == datetime(2027, 1, 2, 9, 30)
+    apply_edit(t, "b", None); assert "due" not in t
+    apply_edit(t, "b", "2027-01-02"); assert t["due"].dt == date(2027, 1, 2)
+
+
+def test_monthly_on_the_31st_and_the_5th_said_in_december(monkeypatch):
+    import datetime
+    from app.services import recurrence, voice_more
+    got = recurrence.expand_events([{"start": "2026-12-31T09:00:00", "recurrence": "monthly"}], datetime.date(2026, 12, 1), datetime.date(2027, 4, 30))
+    assert [e["start"][:10] for e in got] == ["2026-12-31", "2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30"]
+    class D(datetime.date):
+        @classmethod
+        def today(cls): return cls(2026, 12, 29)
+    monkeypatch.setattr(voice_more.datetime, "date", D)
+    assert voice_more.parse_when("add dentist on the 5th at 3 pm")[0] == datetime.date(2027, 1, 5)
+
+
+def test_mail_is_never_lost_when_the_connection_drops(monkeypatch):
+    from app.services import mail_import as mi
+    from app.db import get_db
+    for k in ("HOST", "USER", "PASS"):
+        monkeypatch.setenv("FAMILYHUB_MAIL_" + k, "x")
+    seen = []
+    class M:
+        def __init__(s, *a, **k): pass
+        def login(s, *a): pass
+        def select(s, *a): pass
+        def logout(s): pass
+        def search(s, *a): return "OK", [b"1 2"]
+        def fetch(s, mid, what):
+            assert "PEEK" in what                       # reading must not mark it read
+            if mid == b"2": raise OSError("dropped")
+            return "OK", [(b"", b"Message-ID: <audit-1>\r\nSubject: Party\r\n\r\nhello")]
+        def store(s, mid, *a): seen.append(mid)
+    monkeypatch.setattr(mi.imaplib, "IMAP4_SSL", M)
+    monkeypatch.setattr(mi, "extract_events", lambda m: [{"title": "Party", "start": "2027-01-02"}])
+    from app.db import init_db; init_db()
+    assert "error" in mi.poll() and seen == [b"1"]
+    with get_db() as c:
+        assert c.execute("SELECT COUNT(*) n FROM mail_imports WHERE uid='<audit-1>'").fetchone()["n"] == 1
+        c.execute("DELETE FROM mail_imports WHERE uid='<audit-1>'"); c.execute("DELETE FROM notifications WHERE kind='mail'")
+
+
+def test_peak_routine_file_survives_a_thermostat_that_does_not_answer():
+    """Run for real in a Home Assistant engine during the Dec 2026 audit; this keeps the parts that made it work."""
+    import re
+    t = open("docs/ha/peak_thermostat.yaml").read()
+    end = t[t.index("id: fh_peak_end"):t.index("id: fh_peak_enforce")]
+    assert end.index("climate.set_hvac_mode") < end.index("input_boolean.turn_off")           # only finished once they're really back
+    assert "continue_on_error: true" in end and "['done']" in end
+    enforce = t[t.index("id: fh_peak_enforce"):t.index("id: fh_peak_safety")]
+    assert re.search(r"santee_cooper_peak_now\n\s+state: \"on\"", enforce)

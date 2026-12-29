@@ -64,6 +64,21 @@ const ok = (cond, what) => { if (!cond) fails.push(what); console.log((cond ? ' 
     const q = timerVoice({ query: true, label: 'Rice' }); const c = timerVoice({ cancel: true, label: 'Chicken' });
     return /Rice has (9|10) minutes left/.test(q) && c === 'Cancelled the chicken timer.' && timers.length === 1 && timers[0].label === 'Rice'; }), 'wall: voice cancels the chicken timer by name and tells time left');
   ok(await w.evaluate(() => { timers[0].end = Date.now() - 1000; timers[0].rang = true; startAlarm(); return timerVoice({ cancel: true }) === 'Okay.' && timers.length === 0 && !_alarm; }), 'wall: "stop" silences a ringing timer');
+  // December audit: "stop" words only count when they're the whole sentence
+  const rang = await w.evaluate(async () => { cancelAllTimers(); startTimer(300, 'Pasta'); startTimer(1, 'Eggs'); const e = timers.find(t => t.label === 'Eggs'); e.end = Date.now() - 1000; e.rang = true;
+    const f = window.fetch, asked = []; window.fetch = (u, o) => { if (String(u).includes('/api/ai/command')) { asked.push(JSON.parse(o.body).text); return Promise.resolve(new Response(JSON.stringify({ say: '' }))); } return f(u, o); };
+    let n = 5000; const say = async t => { const real = window.post; await (async () => {})(); window._claim = 1; await wallVoice.wake({ n: ++n, stage: 'heard', text: t }); await new Promise(r => setTimeout(r, 400)); };
+    const op = window.fetch; window.fetch = (u, o) => String(u).includes('/wake/claim') ? Promise.resolve(new Response('{"ok":true}')) : op(u, o);
+    await say('cancel the pasta timer'); await say('okay, set a timer for 5 minutes'); const a = asked.length; await say('okay stop'); window.fetch = f;
+    return a === 2 && asked.length === 2 && !timers.some(t => t.label === 'Eggs'); });
+  ok(rang, 'wall: "cancel the pasta timer" while Eggs rings is a real command; "okay stop" is not');
+  ok(await w.evaluate(() => { const keep = [view, cursor]; view = 'month'; cursor = new Date(2027, 0, 31); navStep(1); const a = cursor.getMonth(); cursor = new Date(2026, 11, 31); navStep(-1); const b = cursor.getMonth(); [view, cursor] = keep; render(); return a === 1 && b === 10; }), 'wall: month arrows never skip February');
+  ok(await w.evaluate(() => { renderMeals([{ date: localISODate(), title: '<img src=x onerror="window._xss=1">', slot: 'dinner' }]); return !document.querySelector('#meals img'); }), 'wall: a meal title is shown as text');
+  ok(await w.evaluate(async () => { const f = window.fetch; window.fetch = (u, o) => String(u).includes('/api/ha/alarm') ? Promise.resolve(new Response('{"ok":false,"reason":"HA error 400"}')) : f(u, o);
+    const el = document.createElement('div'); el.className = 'on'; openAlarmPad(el); pinBuf = '1111'; await submitPin(); window.fetch = f;
+    const good = document.getElementById('pinpad').classList.contains('on') && /didn't work/.test(document.getElementById('pin-sub').textContent); closePinPad(); return good; }), 'wall: a wrong alarm code says so');
+  ok(await w.evaluate(async () => { const b = document.getElementById('groceries'), i = document.createElement('input'); i.className = 'qa-input'; b.appendChild(i); renderGroceries([], b); const s = i.isConnected; i.remove(); return s; }), 'wall: a refresh leaves the box you are typing in alone');
+  ok(await w.evaluate(async () => { photos = ['/x.jpg']; asleep = true; clearTimeout(sleepTimer); sleepTimer = 0; wake(); return !asleep && !!sleepTimer; }), 'wall: the photo slideshow comes back after a reminder');
   // a weather warning's details open full size (the wall's 20 px checkbox style once shrank it), under no pop-up
   const wxw = await w.evaluate(() => { FHHome.wxHTML([{ id: 'x', big: true, event: 'Coastal Flood Advisory', headline: 'h' }]);
     const ov = document.createElement('div'); ov.id = 'fhwx-ov'; ov.innerHTML = '<div class="fhwx-box">x</div>'; document.body.appendChild(ov);
@@ -99,6 +114,12 @@ const ok = (cond, what) => { if (!cond) fails.push(what); console.log((cond ? ' 
     await new Promise(res => setTimeout(res, 800)); const ov = document.getElementById('lpsheet');
     const okk = !!ov && ov.style.display === 'flex' && ov.querySelector('#lps-body').innerHTML.length > 20; if (ov) closeLightSheet(); return okk; });
   ok(held === true, 'phone: press and hold a light opens brightness / colour (' + held + ')');
+  await p.click('#nav-add'); await p.waitForTimeout(300);
+  ok(await p.evaluate(async () => { formKind = 'event'; renderForm(); document.getElementById('e_title').value = 'half typed'; await loadCalTargets(); return document.getElementById('e_title').value === 'half typed'; }), 'phone: loading the calendar list keeps what you typed');
+  await p.route('**/api/mail/status', r => r.fulfill({ json: { configured: true } }));
+  await p.route('**/api/mail/pending', r => r.fulfill({ json: { pending: [{ id: 1, subject: '<img src=x onerror="window._xss=1">', sender: '<b>x', events: [{ title: '<img src=x onerror="window._xss=1">', start: '2027-01-02' }] }] } }));
+  await p.evaluate(() => loadMail()); await p.waitForTimeout(600);
+  ok(await p.evaluate(() => !window._xss && [...document.querySelectorAll('.pk')].some(e => e.textContent.includes('<img'))), 'phone: an email subject is shown as text, never run');
   await p.click('#nav-settings'); await p.waitForTimeout(500);
   const folds = await p.evaluate(() => [...document.querySelectorAll('#view-settings details')].map(d => { d.open = true; d.dispatchEvent(new Event('toggle')); return 1; }).length);
   await p.waitForTimeout(2500);

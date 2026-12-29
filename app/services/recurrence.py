@@ -97,7 +97,7 @@ def expand_events(base_events, start, end):
         cursor = first
         guard = 0
         idx = 0
-        while cursor.date() <= end and guard < 800:
+        while cursor.date() <= end and guard < 8000:
             if count is not None and idx >= count:
                 break
             if until and cursor.date() > until:
@@ -116,6 +116,9 @@ def expand_events(base_events, start, end):
             nxt = next_occurrence(base, cursor.date(), interval)
             if not nxt:
                 break
+            if base == "monthly" and nxt.day < first.day:      # the 31st: Feb 28, then back to Mar 31 (not the 28th for good)
+                import calendar
+                nxt = nxt.replace(day=min(first.day, calendar.monthrange(nxt.year, nxt.month)[1]))
             cursor = dt.datetime.combine(nxt, cursor.time())
             guard += 1
             idx += 1

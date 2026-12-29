@@ -101,14 +101,27 @@ def _close():
     try:
         states = ha_svc._request("/api/states") or []
         doors = [s for s in _covers(states) if s.get("state") in ("open", "opening")]
+        if not doors and not all(s.get("state") == "closed" for s in _covers(states)):
+            _push("⚠️ The garage door isn't answering right now, so I can't tell if it's closed.", True)
+            return
         if not doors:
             _push("The garage door is already closed.", False)
             return
         for s in doors:
             ha_svc.call_service("cover", "close_cover", s["entity_id"])
-        time.sleep(25)
-        states = ha_svc._request("/api/states") or []
-        still = [s for s in _covers(states) if s.get("state") in ("open", "opening")]
-        _push("⚠️ The garage door didn't close. Something may be in the way: check it." if still else "✅ Garage door closed.", bool(still))
+        ids, now = {s["entity_id"] for s in doors}, {}
+        for _ in range(12):                          # up to a minute: "closed" is only said once it reads closed
+            time.sleep(5)
+            try:
+                now = {s["entity_id"]: s.get("state") for s in _covers(ha_svc._request("/api/states") or []) if s["entity_id"] in ids}
+            except Exception:
+                continue
+            if now and all(v == "closed" for v in now.values()):
+                _push("✅ Garage door closed.", False)
+                return
+        if any(v in ("open", "opening") for v in now.values()):
+            _push("⚠️ The garage door didn't close. Something may be in the way: check it.", True)
+        else:
+            _push("⚠️ I told the garage door to close, but it isn't saying whether it did. Check it.", True)
     except Exception:
-        pass
+        _push("⚠️ I couldn't reach the garage door, so it may still be open.", True)

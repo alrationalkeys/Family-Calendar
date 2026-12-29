@@ -60,7 +60,7 @@ async def lifespan(app: FastAPI):
     async def _display_loop():
         while True:
             try:
-                display_svc.tick()
+                await asyncio.to_thread(display_svc.tick)      # may wait on Home Assistant: never on the web server's loop
             except Exception:
                 pass
             await asyncio.sleep(20)

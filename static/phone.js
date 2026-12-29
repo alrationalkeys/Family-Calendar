@@ -1,7 +1,7 @@
 const $ = s => document.querySelector(s);
 const PALETTE = ["#4f86c6","#d96b8a","#7c5cff","#5cb88a","#e9a23b","#e0533d","#3db5c9","#9aa0a6"];
 let chosenColor = null, categories = [], people = [], calTargets = [{id:"local",label:"FamilyHub only (this screen)"}];
-async function loadCalTargets(){ try{ const r=await fetch("/api/sources/targets").then(r=>r.json()); if(r.targets&&r.targets.length){ calTargets=r.targets; if(formKind==="event") renderForm(); } }catch(e){} }
+async function loadCalTargets(){ try{ const r=await fetch("/api/sources/targets").then(r=>r.json()); if(r.targets&&r.targets.length){ calTargets=r.targets; const s=$("#e_cal"); if(s) s.innerHTML=calOptions(); } }catch(e){} }      // only the list: re-drawing the form wiped what was being typed
 function calOptions(){
   const want=FH.get().defaultCalendar||"";
   const def = calTargets.some(t=>t.id===want) ? want : (calTargets.find(t=>t.id!=="local")||calTargets[0]).id;
@@ -74,7 +74,20 @@ $("#magicGo").onclick=async()=>{
 
 /* ---- manual forms ---- */
 let formKind="event";
-const today=(d=>{const p=n=>String(n).padStart(2,"0");return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`;})(new Date());
+const today=()=>{ const d=new Date(), p=n=>String(n).padStart(2,"0"); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; };
+/* The installed app stays open in the background for days: on the way back in, start fresh when it's a new day or the
+   server was updated since (unless something is half typed). */
+const _bootDay=today(); let _bootToken=null;
+async function freshCheck(){
+  if(document.hidden) return;
+  let tok=null; try{ tok=(await fetch("/api/display/state").then(r=>r.json())).reload_token; }catch(e){}
+  if(_bootToken===null&&tok!==null&&tok!==undefined) _bootToken=tok;
+  const stale=today()!==_bootDay || (tok!=null&&tok!==_bootToken);
+  const typing=[...document.querySelectorAll('#form input:not([type]), #form input[type="text"], #form textarea, textarea')].some(i=>i.value.trim()&&i.offsetParent)
+    || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement||{}).tagName||"");
+  if(stale&&!typing&&navigator.onLine!==false&&tok!=null) location.reload();
+}
+if(!new URLSearchParams(location.search).get("embed")){ document.addEventListener("visibilitychange",freshCheck); freshCheck(); }
 
 function catOptions(){
   // no categories defined yet -> the select is hidden (body.nocats) so forms stay clean;
@@ -112,7 +125,7 @@ function renderForm(){
     f.innerHTML=`<input id="e_title" placeholder="Event title">
       <input id="e_loc" placeholder="Where (optional) — the wall says when to leave">
       <label class="chk"><input type="checkbox" id="e_allday" onchange="toggleAllDay()"> All day</label>
-      <div class="two"><input id="e_date" type="date" value="${today}"><input id="e_time" type="time" value="09:00"><input id="e_end_date" type="date" title="Last day" style="display:none"></div>
+      <div class="two"><input id="e_date" type="date" value="${today()}"><input id="e_time" type="time" value="09:00"><input id="e_end_date" type="date" title="Last day" style="display:none"></div>
       <div class="two"><select id="e_repeat" title="Repeats" onchange="toggleRepeat()">
           <option value="">Doesn't repeat</option><option value="daily">Every day</option><option value="weekly">Every week</option>
           <option value="weekly;interval=2">Every other week</option><option value="monthly">Every month</option></select>
@@ -129,7 +142,7 @@ function renderForm(){
   } else if(formKind==="chore"){
     f.innerHTML=`<input id="c_title" placeholder="Chore (e.g. Take out trash)">
       ${whoChips("c_person")}<select id="c_stars">${starsOptions()}</select>
-      <div class="two"><input id="c_due" type="date" value="${today}"><select id="c_recur">${recurOptions()}</select></div>
+      <div class="two"><input id="c_due" type="date" value="${today()}"><select id="c_recur">${recurOptions()}</select></div>
       <select id="c_cat">${catOptions()}</select>${colorRow}
       <button class="go" onclick="saveChore()">Add chore</button>`;
   } else if(formKind==="todo"){
@@ -162,7 +175,7 @@ function renderForm(){
       <button class="go" onclick="saveCountdown()">Add countdown</button>`;
   } else {
     f.innerHTML=`<input id="m_title" placeholder="Meal">
-      <div class="two"><input id="m_date" type="date" value="${today}">
+      <div class="two"><input id="m_date" type="date" value="${today()}">
       <select id="m_slot"><option>breakfast</option><option>lunch</option><option selected>dinner</option><option>snack</option></select></div>
       <select id="m_cat">${catOptions()}</select>${colorRow}
       <button class="go" onclick="saveMeal()">Add meal</button>`;
@@ -420,10 +433,10 @@ FHHome.toggle = async (eid)=>{
   const scene=d==="scene"||d==="script";
   const verb=scene?"Running":d==="lock"?(wasOn?"Unlocking":"Locking"):d==="cover"?(wasOn?"Closing":"Opening"):(wasOn?"Turning off":"Turning on");
   toast(`${verb} ${name}…`);
-  try{ const r=await post("/api/ha/toggle",{entity_id:eid}); let j={}; try{ j=await r.json(); }catch(e){}
-    if(r.ok===false||j.ok===false) throw new Error();
+  try{ const r=await post("/api/ha/toggle",{entity_id:eid, to:d==="lock"?(wasOn?"unlock":"lock"):d==="cover"?(wasOn?"close":"open"):null}); let j={}; try{ j=await r.json(); }catch(e){}
+    if(r.ok===false||j.ok===false) throw new Error(j.reason||"");
     toast(scene?`✓ ${name} done`:d==="lock"?(wasOn?`🔓 ${name} unlocked`:`🔒 ${name} locked`):d==="cover"?`✓ ${name} ${wasOn?"closing":"opening"}`:`✓ ${name} ${wasOn?"off":"on"}`);
-  }catch(e){ toast(`Couldn't reach ${name||"it"}. Try again`); }
+  }catch(e){ toast(/isn't saying/.test(e.message)?`${name}: ${e.message}`:`Couldn't reach ${name||"it"}. Try again`); }
   setTimeout(loadHM, 350); };
 FHHome.remote = (eid,name)=>{ switchView("tv"); setTimeout(()=>openTV(eid,name), 150); };
 let _camT=null, _camEid=null, _camStream=null;
@@ -865,7 +878,8 @@ function renderHM(h, force){
   body.querySelectorAll("[data-clim]").forEach(c=>{ c.onclick=()=>openRoom({climate:c.dataset.clim}); });
   body.querySelectorAll(".hm-room[data-area]").forEach(c=>{ c.onclick=(e)=>{ if(e.target.closest("button")) return;
     openRoom({area:c.dataset.area}); }; });
-  const lo=$("#hm-lights-off"); if(lo) lo.onclick=async()=>{ lo.textContent="…"; for(const t of lights.filter(t=>t.on)){ try{ await post("/api/ha/toggle",{entity_id:t.entity_id}); }catch(e){} } setTimeout(loadHM,500); };
+  const lo=$("#hm-lights-off"); if(lo) lo.onclick=async()=>{ if(lo.disabled) return; lo.disabled=true; lo.textContent="…";      // "off", never "flip": two taps must not turn them back on
+    for(const t of lights.filter(t=>t.on)){ try{ await post("/api/ha/service",{domain:t.domain,service:"turn_off",entity_id:t.entity_id}); }catch(e){} } setTimeout(loadHM,500); };
   body.querySelectorAll(".hm-np [data-sp]").forEach(b=>{ b.onclick=async()=>{
     const a=b.dataset.sp; if(navigator.vibrate) navigator.vibrate(8);
     if(a==="vol"){ const v=Math.max(0,Math.min(1,(sp.volume??0.5)+0.1*(+b.dataset.d))); await post("/api/ha/spotify",{action:"volume",value:String(v)}).catch(()=>{}); }
@@ -916,7 +930,7 @@ async function loadTVs(){
   box.innerHTML="";
   tvList.forEach(t=>{
     const b=document.createElement("button"); b.className=(t.entity_id===tvEid?"cur":"");
-    b.innerHTML=`${t.name}<span class="st">${t.on?"on":"off"}</span>`;
+    b.innerHTML=`${FHHome.esc(t.name)}<span class="st">${t.on?"on":"off"}</span>`;
     b.onclick=()=>openTV(t.entity_id,t.name); box.appendChild(b);
   });
   if(!tvEid&&tvList.length===1) openTV(tvList[0].entity_id, tvList[0].name);
@@ -1421,7 +1435,7 @@ async function loadSources(){
   list.forEach(sr=>{
     const row=document.createElement("div"); row.className="prow";
     const who=people.find(p=>p.id===sr.person_id);
-    row.innerHTML=`<div class="pav" style="background:${who?who.color:'#9aa0a6'}">${ico[sr.kind]||"📅"}</div><div class="pname">${sr.label}<div class="sub" style="margin:0;font-size:12px">${sr.kind==="caldav"?"iCloud":sr.kind==="ics"?"ICS feed":"Google"}${who?" · "+who.name:""}</div></div><button class="del" data-act="del">Remove</button>`;
+    row.innerHTML=`<div class="pav" style="background:${who?who.color:'#9aa0a6'}">${ico[sr.kind]||"📅"}</div><div class="pname">${FHHome.esc(sr.label)}<div class="sub" style="margin:0;font-size:12px">${sr.kind==="caldav"?"iCloud":sr.kind==="ics"?"ICS feed":"Google"}${who?" · "+who.name:""}</div></div><button class="del" data-act="del">Remove</button>`;
     row.querySelector('[data-act="del"]').onclick=async()=>{ if(!confirm(`Remove ${sr.label}?`)) return; await fetch("/api/sources/"+sr.id,{method:"DELETE"}).catch(()=>{}); loadSources(); };
     box.appendChild(row);
   });
@@ -1498,8 +1512,8 @@ async function loadMail(){
     const card=document.createElement("div"); card.className="preview show"; card.style.marginTop="10px";
     const evs=m.events.map((e,i)=>{ const d=e.start?new Date(e.start):null;
       const when=d&&!isNaN(d)?(e.all_day?d.toLocaleDateString([],{weekday:"short",month:"short",day:"numeric"}):d.toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})):(e.start||"");
-      return `<label class="chk" style="margin:4px 0"><input type="checkbox" data-i="${i}" checked> ${e.title}<span class="sub" style="display:inline;margin-left:6px;font-size:12px">${when}</span></label>`; }).join("");
-    card.innerHTML=`<div class="pk">${m.subject}</div><div class="sub" style="margin:2px 0 6px;font-size:12px">${(m.sender||"").replace(/<.*>/,"").trim()}</div>${evs}
+      return `<label class="chk" style="margin:4px 0"><input type="checkbox" data-i="${i}" checked> ${FHHome.esc(e.title)}<span class="sub" style="display:inline;margin-left:6px;font-size:12px">${FHHome.esc(when)}</span></label>`; }).join("");
+    card.innerHTML=`<div class="pk">${FHHome.esc(m.subject)}</div><div class="sub" style="margin:2px 0 6px;font-size:12px">${FHHome.esc((m.sender||"").replace(/<.*>/,"").trim())}</div>${evs}
       <div class="two" style="margin-top:8px"><button class="go" data-act="ok" style="margin:0">Add to calendar</button><button class="go" data-act="no" style="margin:0;background:var(--panel2);color:var(--ink)">Dismiss</button></div>`;
     card.querySelector('[data-act="ok"]').onclick=async()=>{
       const indexes=[...card.querySelectorAll("input[data-i]")].filter(c=>c.checked).map(c=>+c.dataset.i);
@@ -1552,7 +1566,7 @@ function loadSPL(){
   if(!pls.length){ box.innerHTML='<div class="sub" style="margin:0">No playlists pinned yet.</div>'; return; }
   pls.forEach((p,i)=>{
     const row=document.createElement("div"); row.className="prow";
-    row.innerHTML=`<div class="pav" style="background:#1db954">🎵</div><div class="pname">${p.name}<div class="sub" style="margin:0;font-size:12px">${p.uri}</div></div><button class="del" data-act="del">Remove</button>`;
+    row.innerHTML=`<div class="pav" style="background:#1db954">🎵</div><div class="pname">${FHHome.esc(p.name)}<div class="sub" style="margin:0;font-size:12px">${FHHome.esc(p.uri)}</div></div><button class="del" data-act="del">Remove</button>`;
     row.querySelector('[data-act="del"]').onclick=()=>{ FH.save({spotifyPlaylists:pls.filter((_,j)=>j!==i)}); loadSPL(); };
     box.appendChild(row);
   });
@@ -1635,13 +1649,13 @@ async function loadRC(){
   if(!rs.length && !cs.length){ box.innerHTML='<div class="sub" style="margin:0">None yet.</div>'; return; }
   rs.forEach(r=>{
     const row=document.createElement("div"); row.className="prow";
-    row.innerHTML=`<div class="pav" style="background:${r.color||'#9aa0a6'}">${r.emoji||'✅'}</div><div class="pname">${r.name}<div class="sub" style="margin:0;font-size:12px">${r.steps.length} steps · ${r.time_of_day}${r.person?' · '+r.person:''}${r.days?' · '+r.days:''}</div></div><button class="del" data-act="del">Delete</button>`;
+    row.innerHTML=`<div class="pav" style="background:${r.color||'#9aa0a6'}">${FHHome.esc(r.emoji||'✅')}</div><div class="pname">${FHHome.esc(r.name)}<div class="sub" style="margin:0;font-size:12px">${r.steps.length} steps · ${r.time_of_day}${r.person?' · '+r.person:''}${r.days?' · '+r.days:''}</div></div><button class="del" data-act="del">Delete</button>`;
     row.querySelector('[data-act="del"]').onclick=async()=>{ if(!confirm(`Delete routine "${r.name}"?`)) return; await fetch("/api/routines/"+r.id,{method:"DELETE"}).catch(()=>{}); loadRC(); };
     box.appendChild(row);
   });
   cs.forEach(c=>{
     const row=document.createElement("div"); row.className="prow";
-    row.innerHTML=`<div class="pav" style="background:${c.color||'#9aa0a6'}">${c.emoji||'🎉'}</div><div class="pname">${c.title}<div class="sub" style="margin:0;font-size:12px">${c.date} · ${c.days_left===0?'today':c.days_left+' days'}</div></div><button class="del" data-act="del">Delete</button>`;
+    row.innerHTML=`<div class="pav" style="background:${c.color||'#9aa0a6'}">${FHHome.esc(c.emoji||'🎉')}</div><div class="pname">${FHHome.esc(c.title)}<div class="sub" style="margin:0;font-size:12px">${c.date} · ${c.days_left===0?'today':c.days_left+' days'}</div></div><button class="del" data-act="del">Delete</button>`;
     row.querySelector('[data-act="del"]').onclick=async()=>{ if(!confirm(`Delete countdown "${c.title}"?`)) return; await fetch("/api/routines/countdowns/"+c.id,{method:"DELETE"}).catch(()=>{}); loadRC(); };
     box.appendChild(row);
   });

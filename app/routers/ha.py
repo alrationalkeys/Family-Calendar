@@ -40,7 +40,7 @@ def toggle(payload: dict):
     eid = (payload or {}).get("entity_id", "")
     if not eid:
         raise HTTPException(400, "entity_id required")
-    return ha_svc.toggle(eid)
+    return ha_svc.toggle(eid, (payload or {}).get("to"))
 
 
 @router.post("/service")

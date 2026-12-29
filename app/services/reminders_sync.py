@@ -74,8 +74,72 @@ def complete(cfg, uid: str) -> bool:
             except Exception:
                 t = None
             if t:
-                t.complete()
+                t.complete(handle_rrule=True)      # a repeating reminder moves to its next date (default would end the series)
                 return True
+    except Exception:
+        pass
+    return False
+
+
+def _upstream(todo_id: int, row=None):
+    """The reminder behind a synced to-do, or None."""
+    with get_db() as conn:
+        row = row or conn.execute("SELECT ext_uid, ext_source FROM todos WHERE id=?", (todo_id,)).fetchone()
+        if not row or not row["ext_uid"] or not (row["ext_source"] or "").startswith("caldav:"):
+            return None
+        src = conn.execute("SELECT config FROM cal_sources WHERE id=?", (int(row["ext_source"].split(":", 1)[1]),)).fetchone()
+    if not src or caldav is None:
+        return None
+    for cal in _client(json.loads(src["config"])).principal().calendars():
+        try:
+            t = cal.todo_by_uid(row["ext_uid"])
+        except Exception:
+            t = None
+        if t:
+            return t
+    return None
+
+
+def apply_edit(comp, title: str, due: str | None):
+    """Put a new title / due day on a VTODO, keeping its time of day."""
+    if title:
+        comp["summary"] = title
+    for k in ("due", "dtstart"):
+        old = comp.get(k)
+        if not due:
+            comp.pop(k, None)
+        elif old or k == "due":
+            d = date.fromisoformat(due[:10])
+            o = old.dt if old else None
+            comp.pop(k, None)
+            comp.add(k, o.replace(year=d.year, month=d.month, day=d.day) if isinstance(o, datetime) else d)
+
+
+def push_edit(todo_id: int, title: str, due: str | None) -> bool:
+    """Renamed / re-dated here -> the same in Reminders (otherwise the next sync puts the old one back)."""
+    try:
+        t = _upstream(todo_id)
+        if not t:
+            return False
+        inst = t.icalendar_instance
+        comp = next(c for c in inst.subcomponents if c.name == "VTODO")
+        if comp.get("rrule") and not due:
+            due = _due_iso(comp)                    # a repeat needs its date
+        apply_edit(comp, title, due)
+        t.icalendar_instance = inst
+        t.save()
+        return True
+    except Exception:
+        return False
+
+
+def push_delete(row) -> bool:
+    """Deleted here -> deleted in Reminders (otherwise the next sync brings it back)."""
+    try:
+        t = _upstream(0, row)
+        if t:
+            t.delete()
+            return True
     except Exception:
         pass
     return False

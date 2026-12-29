@@ -128,10 +128,14 @@ def _rrule(recurrence: str, all_day: bool):
     if not recurrence:
         return None
     base, mods = _parse_rec(recurrence)
+    base, _, days = base.partition(":")
     freq = {"daily": "DAILY", "weekly": "WEEKLY", "monthly": "MONTHLY"}.get(base)
     if not freq:
         return None
     parts = [f"FREQ={freq}"]
+    days = [d.strip().upper() for d in days.split(",") if d.strip().upper() in ("MO", "TU", "WE", "TH", "FR", "SA", "SU")]
+    if days:
+        parts.append("BYDAY=" + ",".join(days))
     if mods.get("interval", "").isdigit() and int(mods["interval"]) > 1:
         parts.append(f"INTERVAL={int(mods['interval'])}")
     if mods.get("count", "").isdigit():

@@ -224,7 +224,7 @@ wake it by itself). A board that already saved its settings keeps its old value:
 A-2026.11.18d: the random extras (Santa, reindeer, sleigh bells) also play while the village is sleepy, every 10-20 min,
 sounds only (settings: "Random extras while sleepy too", on by default). They stop when the village closes.
 
-### 8e. Board S — the touchscreen remote (village-screen, S-2026.11.30a)
+### 8e. Board S — the touchscreen remote (village-screen, S-2026.12.29a)
 A 2.8" ESP32 touchscreen (ESP32-2432S028R "Cheap Yellow Display") that sits in the village. Firmware:
 `firmware/VillageScreen/`. It only SENDS Board A's existing commands — nothing on A, B or WLED changes.
 - Buttons: Tree show · Rachell's show · Carolers · Train (tap twice within 4 s — never starts by itself) · Stop train ·

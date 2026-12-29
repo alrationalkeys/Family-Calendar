@@ -142,6 +142,48 @@ def left_off_after_peak(states: list, now: datetime | None = None) -> list:
     return out
 
 
+def off_and_cold(states: list, now: datetime, want: dict) -> list:
+    """[(id, name, room temp)] for thermostats switched OFF for 2+ hours in a room that's well past what the schedule asks
+    for. The schedule only sets temperatures; it never turns an "off" thermostat on, so one that got switched off by
+    anything stays off for good (Dec 2026: a week away with the heat off, nobody told)."""
+    out = []
+    for st in states:
+        eid, a = st.get("entity_id", ""), st.get("attributes") or {}
+        if not eid.startswith("climate.") or st.get("state") != "off":
+            continue
+        try:
+            temp = float(a.get("current_temperature"))
+            ch = datetime.fromisoformat(str(st.get("last_changed")).replace("Z", "+00:00")).astimezone().replace(tzinfo=None)
+        except (TypeError, ValueError):
+            continue
+        heat, cool = want.get(eid) or (62, 80)
+        cold, hot = now.month in (11, 12, 1, 2, 3) and temp <= heat - 2, 5 <= now.month <= 9 and temp >= cool + 4
+        if (cold or hot) and (now - ch).total_seconds() >= 2 * 3600:
+            out.append((eid, (a.get("friendly_name") or eid).replace(" Thermostat", ""), round(temp)))
+    return out
+
+
+def _off_tick(s: dict, now: datetime):
+    if not s.get("peakAlerts", True) or now.minute % 30 or not 7 <= now.hour < 22 or ha_svc.peak_now():
+        return
+    states = _states()
+    if any(x.get("entity_id") == "input_boolean.sched_enabled" and x.get("state") == "off" for x in states):
+        return
+    if not any(x.get("entity_id", "").startswith("climate.") and x.get("state") == "off" for x in states):
+        return
+    from . import thermo_sched
+    want: dict = {}
+    for slot in thermo_sched.get().get("slots") or []:
+        for e in slot["targets"]:
+            h, c = want.get(e, (slot["heat"], slot["cool"]))
+            want[e] = (min(h, slot["heat"]), max(c, slot["cool"]))
+    for eid, name, temp in off_and_cold(states, now, want):
+        if _SENT.get(f"off:{eid}") != date.today():
+            _SENT[f"off:{eid}"] = date.today()
+            _push(f"🌡 The {name} thermostat is switched OFF and it's {temp}° in there. The schedule can't do anything until "
+                  f"it's turned back to {'Heat' if now.month in (11, 12, 1, 2, 3) else 'Cool'} (or Auto).", "familyhub-thermo-off")
+
+
 def _peak_tick(s: dict):
     peak = ha_svc.peak_now()
     if peak:
@@ -228,13 +270,26 @@ def night_report() -> list:
     return list(dict.fromkeys(issues))
 
 
+def _due(now: datetime, at: str) -> date | None:
+    """The day an "HH:MM" job is due for, during the 10 minutes after it (a slow minute must not skip it). None = not now."""
+    try:
+        h, m = int(at[:2]), int(at[3:5])
+    except ValueError:
+        return None
+    for d in (now.date(), now.date() - timedelta(days=1)):          # 23:58 still counts at 00:03
+        if 0 <= (now - datetime(d.year, d.month, d.day, h % 24, m % 60)).total_seconds() < 600:
+            return d
+    return None
+
+
 def _night_tick(s: dict, now: datetime):
     if not s.get("nightCheck", True):
         return
     at = str(s.get("nightCheckTime") or "22:30")
-    if now.strftime("%H:%M") != at[:5] or _SENT.get("night") == now.date():
+    day = _due(now, at)
+    if not day or _SENT.get("night") == day:
         return
-    _SENT["night"] = now.date()
+    _SENT["night"] = day
     issues = night_report()
     if issues:
         _push("Night check: " + "; ".join(issues) + ". (Good night on the wall locks up and sets the alarm.)", "familyhub-night")
@@ -270,7 +325,7 @@ _WEEK_CACHE: dict = {}
 
 
 def _weekly_tick(s: dict, now: datetime):
-    if not s.get("weeklySummary", True) or now.weekday() != 6 or now.strftime("%H:%M") != "18:00" or _SENT.get("week") == now.date():
+    if not s.get("weeklySummary", True) or now.weekday() != 6 or not _due(now, "18:00") or _SENT.get("week") == now.date():
         return
     _SENT["week"] = now.date()
     days = week()
@@ -305,7 +360,7 @@ def _loop():
                 s, now = _settings(), datetime.now()
                 from . import house_report, laundry, xmas, garage_watch, offline_watch, wx_alerts, outdoor_power
                 # each check on its own: one that keeps failing (a bad setting, say) must not silence the others
-                for name, job in (("peak", lambda: _peak_tick(s)), ("night", lambda: _night_tick(s, now)),
+                for name, job in (("peak", lambda: _peak_tick(s)), ("thermostat off", lambda: _off_tick(s, now)), ("night", lambda: _night_tick(s, now)),
                                   ("weekly", lambda: _weekly_tick(s, now)),
                                   ("report", lambda: house_report.tick(s, now, _push_tag)),
                                   ("laundry", laundry.tick), ("xmas", xmas.tick),

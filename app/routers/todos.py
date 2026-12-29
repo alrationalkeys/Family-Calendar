@@ -52,10 +52,15 @@ def add_todo(t: Todo):
 @router.put("/{todo_id}")
 def update_todo(todo_id: int, t: Todo):
     with get_db() as conn:
+        old = conn.execute("SELECT title, due_date, ext_uid FROM todos WHERE id=?", (todo_id,)).fetchone()
         conn.execute(
             "UPDATE todos SET title=?, person_id=?, person_ids=?, category_id=?, color=?, due_date=?, recurrence=?, list_name=COALESCE(?, list_name) WHERE id=?",
             (t.title, *norm(t.person_id, t.person_ids), t.category_id, t.color, t.due_date, t.recurrence, _ln(t.list_name), todo_id))
-        return {"id": todo_id}
+    if old and old["ext_uid"] and (old["title"] != t.title or (old["due_date"] or None) != (t.due_date or None)):
+        import threading
+        from ..services import reminders_sync
+        threading.Thread(target=reminders_sync.push_edit, args=(todo_id, t.title, t.due_date), daemon=True).start()
+    return {"id": todo_id}
 
 
 @router.post("/{todo_id}/toggle")
@@ -88,6 +93,8 @@ def toggle(todo_id: int, skip: bool = False, complete: bool = False):
         if rec and not row["done"]:
             base = date.fromisoformat(row["due_date"]) if row["due_date"] else date.today()
             nxt = next_occurrence(rec, base)
+            while nxt and nxt <= date.today():      # overdue by several rounds: one tick catches it up
+                nxt = next_occurrence(rec, nxt)
             if skip:                                # skipped, not done: no crossed-out row, nothing to undo
                 conn.execute("UPDATE todos SET due_date=?, done=0, done_at=NULL, undo_due=NULL WHERE id=?",
                              (nxt.isoformat() if nxt else None, todo_id))
@@ -115,5 +122,10 @@ def move_to_list(todo_id: int, payload: dict):
 @router.delete("/{todo_id}")
 def delete(todo_id: int):
     with get_db() as conn:
+        row = conn.execute("SELECT ext_uid, ext_source, done FROM todos WHERE id=?", (todo_id,)).fetchone()
         conn.execute("DELETE FROM todos WHERE id=?", (todo_id,))
-        return {"deleted": todo_id}
+    if row and row["ext_uid"] and not row["done"]:
+        import threading
+        from ..services import reminders_sync
+        threading.Thread(target=reminders_sync.push_delete, args=(row,), daemon=True).start()
+    return {"deleted": todo_id}

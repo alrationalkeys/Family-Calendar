@@ -109,11 +109,19 @@ def exit_sleep(reason="morning"):
 
 def on_alarm(new_state: str | None, old_state: str | None = None):
     """Called on every alarm panel change (live from ha_live, or by the fallback poll)."""
+    if new_state in ("unavailable", "unknown"):
+        return                    # the panel dropped out; when it's back in the same state nothing has happened
+    if new_state == "disarmed" and str(_state["alarm"] or "").startswith("armed"):
+        try:                      # someone is home (whichever way they disarmed): the village may open at sunset again
+            import threading
+            from . import village
+            threading.Thread(target=village.came_home, daemon=True).start()
+        except Exception:
+            pass
     on, arm_states = _sleep_settings()
     if not on or not new_state or new_state == _state["alarm"]:
         _state["alarm"] = new_state or _state["alarm"]
         return
-    prev = _state["alarm"] if old_state is None else old_state
     _state["alarm"] = new_state
     if new_state in arm_states and (new_state != "armed_home" or _stay_counts_as_bedtime()):
         enter_sleep()

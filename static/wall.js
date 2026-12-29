@@ -243,7 +243,7 @@ function navStep(dir){
   if(view==="day") c.setDate(c.getDate()+dir);
   else if(view==="week") c.setDate(c.getDate()+7*dir);
   else if(view==="agenda") c.setDate(c.getDate()+7*dir);
-  else c.setMonth(c.getMonth()+dir);
+  else { const day=c.getDate(); c.setDate(1); c.setMonth(c.getMonth()+dir); c.setDate(Math.min(day, new Date(c.getFullYear(),c.getMonth()+1,0).getDate())); }   // Jan 31 -> Feb 28, not March
   cursor=c; render();
 }
 $("#nav-prev").onclick=()=>{ navStep(-1); resetSleep(); };
@@ -510,7 +510,7 @@ function renderTodos(todos, box){
     n.onclick=()=>{ showLaterTodos=!showLaterTodos; resetSleep(); load(); }; box.appendChild(n); }
 }
 function renderGroceries(items, box){
-  box=box||$("#groceries"); if(!box) return; box.innerHTML="";
+  box=box||$("#groceries"); if(!box||box.querySelector(".qa-input")) return; box.innerHTML="";      // someone is typing in it: leave it
   if(!items.length){box.innerHTML='<div class="empty">List is empty</div>';return;}
   items.forEach(g=>{
     const row=document.createElement("div"); row.className="list-row"+(g.got?" done":"");
@@ -584,13 +584,13 @@ function renderCountdowns(list){
   row.classList.add("show");
 }
 function renderMeals(meals, box){
-  box=box||$("#meals"); if(!box) return; box.innerHTML="";
+  box=box||$("#meals"); if(!box||box.querySelector(".qa-input")) return; box.innerHTML="";
   const today=localISODate();
   const t=meals.filter(m=>m.date===today);
   if(!t.length){box.innerHTML='<div class="empty">No meals planned</div>';return;}
   t.forEach(m=>{
     const row=document.createElement("div"); row.className="list-row";
-    row.innerHTML=`<span class="dot" style="background:${m.color||'#4f86c6'}"></span><div class="label">${m.title}</div><div class="qty">${m.slot}</div>`;
+    row.innerHTML=`<span class="dot" style="background:${esc(m.color||'#4f86c6')}"></span><div class="label">${esc(m.title)}</div><div class="qty">${esc(m.slot)}</div>`;
     box.appendChild(row);
   });
 }
@@ -663,7 +663,7 @@ function showSlide(){
   if(fit){ const bg=document.createElement("img"); bg.className="bg"; bg.src=src; layer.prepend(bg); requestAnimationFrame(()=>bg.classList.add("show")); }
   layer.prepend(img); requestAnimationFrame(()=>img.classList.add("show")); pIdx++;
 }
-function wake(){ if(asleep){asleep=false;$("#sleep").classList.remove("on"); document.body.classList.remove("slideshow");clearInterval(slideTimer); tgScroll=null; render();} }   // fresh look: grid back to the day-start window
+function wake(){ if(asleep){asleep=false;$("#sleep").classList.remove("on"); document.body.classList.remove("slideshow");clearInterval(slideTimer); tgScroll=null; render(); clearTimeout(sleepTimer); const ms=sleepAfterMs(); if(ms>0) sleepTimer=setTimeout(goToSleep,ms);} }   // a reminder woke it: photos come back after the usual wait
 function resetSleep(){ wake(); clearTimeout(sleepTimer); const ms=sleepAfterMs(); if(ms>0) sleepTimer=setTimeout(goToSleep,ms); maybeBriefing(); }
 ["click","touchstart","mousemove","keydown"].forEach(ev=>window.addEventListener(ev,resetSleep,{passive:true}));
 
@@ -1102,8 +1102,10 @@ $("#ev-save").onclick=async()=>{
           ...who, category_id:editing.category_id, color:chosenEvColor})});
     } else if(editing){
       const target = modalMode==="edit-icloud" ? "icloud" : "google";
-      await fetch("/api/calendar/events",{method:"PUT",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({event_id:editing.id, title, start:t.start, end:t.end, description:desc, color:chosenEvColor, target})});
+      const res=await fetch("/api/calendar/events",{method:"PUT",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({event_id:editing.id, title, start:t.start, end:t.end, description:desc, color:chosenEvColor, target,
+          source_id:editing.source_id||null, orig_start:editing.span_start||editing.start, orig_end:editing.span_end||editing.end})}).then(r=>r.json()).catch(()=>({error:"no answer"}));
+      if(res&&res.warning) banner(res.warning); else if(res&&res.error) banner("Couldn't save that change: "+res.error);
     }
   }catch(e){}
   closeEditor(); load();
@@ -1115,7 +1117,7 @@ $("#ev-del").onclick=async()=>{
     } else if(editing && editing.id){
       const target = modalMode==="edit-icloud" ? "icloud" : "google";
       const id = (target==="google" && editing.series_id) ? editing.series_id : editing.id;   // whole series for Google
-      await fetch(`/api/calendar/events/${encodeURIComponent(id)}?target=${target}`,{method:"DELETE"});
+      await fetch(`/api/calendar/events/${encodeURIComponent(id)}?target=${target}${editing.source_id?"&source_id="+editing.source_id:""}`,{method:"DELETE"});
     }
   }catch(e){}
   closeEditor(); load();
@@ -1404,7 +1406,9 @@ document.querySelectorAll(".bottomnav button").forEach(b=>{
 });
 
 function renderPhotosPage(){
-  const g=$("#photo-grid"); if(!g) return; g.innerHTML="";
+  const g=$("#photo-grid"); if(!g) return;
+  const sig=photos.join("|"); if(g.childElementCount&&g._sig===sig) return; g._sig=sig;      // the 10 s refresh must not reload every picture
+  g.innerHTML="";
   if(!photos.length){
     g.innerHTML='<div class="empty" style="grid-column:1/-1">No photos yet — upload them from your phone. '
       +'They appear here and in the idle slideshow.</div>';
@@ -1827,13 +1831,13 @@ async function onTileTap(el){
   el.classList.add("busy");
   if(!scene) el.classList.toggle("on");         // optimistic flip
   try{
-    const r=await post("/api/ha/toggle",{entity_id:eid}); let j={}; try{ j=await r.json(); }catch(e){}
+    const r=await post("/api/ha/toggle",{entity_id:eid, to:domain==="lock"?(wasOn?"unlock":"lock"):domain==="cover"?(wasOn?"close":"open"):null}); let j={}; try{ j=await r.json(); }catch(e){}
     if(r.ok===false||j.ok===false) throw new Error(j.reason||"failed");
     el.classList.remove("busy"); el.classList.add("done"); setTimeout(()=>el.classList.remove("done"),600);
     const past=scene?"✓ "+name+" done":domain==="lock"?(wasOn?"🔓 "+name+" unlocked":"🔒 "+name+" locked"):domain==="cover"?"✓ "+name+(wasOn?" closing":" opening"):"✓ "+name+(wasOn?" off":" on");
     tapToast(past, true);
     setTimeout(loadHome, 400);                  // reconcile with real state
-  }catch(e){ el.classList.remove("busy"); if(!scene) el.classList.toggle("on", wasOn); tapToast("Couldn't reach "+name+". Try again", false); }
+  }catch(e){ el.classList.remove("busy"); if(!scene) el.classList.toggle("on", wasOn); tapToast(/isn't saying/.test(e.message)?name+": "+e.message:"Couldn't reach "+name+". Try again", false); }
 }
 
 /* ---- light pop-up: on/off, brightness, colour wheel (FHHome.lightPanelHTML) ---- */
@@ -1883,7 +1887,8 @@ async function submitPin(){
   const armed = pinTile.classList.contains("on");
   const action = armed ? "disarm" : "arm_away";
   try{
-    await post("/api/ha/alarm",{action, code:pinBuf});
+    const r=await post("/api/ha/alarm",{action, code:pinBuf}); const j=await r.json().catch(()=>({}));
+    if(!r.ok||j.ok===false) throw new Error("refused");      // a wrong code answers politely: it must not look like it worked
     closePinPad();
     setTimeout(loadHome, 500);
   }catch(e){
@@ -2169,8 +2174,10 @@ let voiceCaps={stt:false,tts:false};
 let _ttsAudio=null, _ttsDone=null;
 async function loadVoiceCaps(){ try{ voiceCaps=await fetch("/api/ai/voice/status").then(r=>r.json()); }catch(e){} try{ voiceCaps.wake=await fetch("/api/ai/wake").then(r=>r.json()); }catch(e){} applyWallMic(); }
 function browserSpeak(s){ try{ speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(s)); }catch(e){} }
-window.addEventListener("skin:newyear", e=>{ if(FH.get().speakAlerts!==false) sayAloud(`Happy New Year! Welcome to ${e.detail.year}!`); try{ Seasonal.force("fireworks"); }catch(err){} });
+window.addEventListener("skin:newyear", e=>{ if(FH.get().speakAlerts!==false && !sleepMode) sayAloud(`Happy New Year! Welcome to ${e.detail.year}!`); try{ Seasonal.force("fireworks"); }catch(err){} });
 let _sayGen=0;
+/* Stop talking now, the rest of the answer included (it speaks sentence by sentence). */
+function stopSaying(){ _sayGen++; if(_ttsAudio){ try{ _ttsAudio.pause(); }catch(e){} } if(_ttsDone){ const d=_ttsDone; _ttsDone=null; d(); } }
 async function sayAloud(s){
   if(!s) return;
   if(!voiceCaps.tts && Date.now()-(sayAloud._capsAt||0)>60000){ sayAloud._capsAt=Date.now(); await loadVoiceCaps(); }   // the server may not have been up yet when the page loaded
@@ -2258,7 +2265,7 @@ function applyWallMic(){
     text=(text||"").trim();
     if(!text){ status("Didn't catch that — tap the mic and try again, a little closer."); return; }
     $("#vo-heard").textContent=text;
-    if(ringingTimers().length && /^(please )?(stop|ok(ay)?|dismiss|quiet|enough|shut (it )?(up|off)|turn (it )?off|off|thanks?( you)?|got it|i got it|done|cancel( it)?|silence)\b/i.test(text.replace(/^[^a-z]+/i,"")) && !/\b(lights?|tv|music|train|village|fan)\b/i.test(text)){
+    if(ringingTimers().length && /^(please )?(stop|ok(ay)?|dismiss|quiet|enough|shut (it )?(up|off)|turn (it )?off|off|thanks?( you)?|got it|i got it|done|cancel( it)?|silence)(,? (it|that|please|now|thanks?|thank you|(the|that|this|my) (timer|alarm)|timer|alarm|stop|okay|ok|you))*[.!, ]*$/i.test(text.replace(/^[^a-z]+/i,""))){
       const say=timerVoice({cancel:true}); $("#vo-reply").textContent=say; sayAloud(say);      // "stop" while a timer rings: no trip to the server
       clearTimeout(window._voHide); window._voHide=setTimeout(hide, 3000); return;
     }
@@ -2348,7 +2355,10 @@ function applyWallMic(){
   const useServer=()=>voiceCaps.stt&&canRecord;
   const stopAll=()=>{ if(stopFn) stopFn(); else if(rec){ try{rec.stop();}catch(e){} } };
 
+  let micAt=0;
   fab.onclick=()=>{ resetSleep(); if(listening){ stopAll(); return; }
+    if(Date.now()-micAt<900) return; micAt=Date.now();   // a double tap must not start two recordings
+    stopSaying();
     clearTimeout(window._voHide);                       // a reply's auto-close must not shut the next question
     if(/^(Thinking|Working|Still thinking)/.test(($("#vo-status")||{}).textContent||"")){ show(); return; }   // one question at a time
     finalText=""; $("#vo-heard").textContent=""; $("#vo-reply").textContent=""; status("Listening…"); show();
@@ -2366,7 +2376,7 @@ function applyWallMic(){
       if(/^(Thinking|Working|Still thinking)/.test(($("#vo-status")||{}).textContent||"")) return;
       clearTimeout(window._voHide); finalText=""; $("#vo-heard").textContent=""; $("#vo-reply").textContent="";
       status("Listening…"); fab.classList.add("listening"); show(); hush(true);
-      if(_ttsAudio){ try{ _ttsAudio.pause(); }catch(e){} if(_ttsDone){ _ttsDone(); _ttsDone=null; } }   // stop talking so it hears you
+      stopSaying();                                      // so it hears you
       if(_alarm) stopAlarm(); else chime();              // a ringing timer goes quiet so it can hear you (it stays "done")
       clearTimeout(window._wakeStuck); window._wakeStuck=setTimeout(()=>{ fab.classList.remove("listening"); }, 15000);
       return;

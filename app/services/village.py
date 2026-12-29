@@ -237,6 +237,13 @@ def pause_for_night(mode: str = "goodnight") -> str | None:
     return "put the village to sleep"
 
 
+def came_home():
+    """Home without tapping I'm home (the alarm was disarmed, or a phone is back): sunset opens the village again. If it's
+    already evening with the outside lights on, _catch_up opens it within 5 minutes."""
+    if _auto().get("away"):
+        _auto({"away": None})
+
+
 def back_home() -> str | None:
     """I'm home: in the evening (and not closed for the night), open the village again."""
     a = _auto()
@@ -291,8 +298,8 @@ def _auto(update: dict | None = None) -> dict:
             d = json.loads(row["value"]) if row and row["value"] else {}
         except Exception:
             d = {}
-        if d.get("night") != _night():
-            d = {"night": _night()}
+        if d.get("night") != _night():              # a new evening; being away lasts until somebody is home again
+            d = {"night": _night(), **{k: d[k] for k in ("away", "away_night") if d.get(k)}}
         if update:
             d.update(update)
             conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('village_auto', ?)", (json.dumps(d),))
@@ -374,7 +381,7 @@ def close_for_night(why: str, night: bool = True) -> bool:
     except Exception:
         return False
     if not night:
-        _auto({"opened": None, "away": time.strftime("%H:%M")})
+        _auto({"opened": None, "away": time.strftime("%H:%M"), "away_night": _night()})
     elif not _daytime():
         _auto({"closed": time.strftime("%H:%M"), "why_closed": why})
     else:                                           # a daytime close never keeps tonight shut; kept only for Diagnostics
@@ -427,6 +434,9 @@ def _catch_up():
         states = ha_live.states() or []
     except Exception:
         return
+    if a.get("away") and a.get("away_night") != _night() and any(
+            x["entity_id"].startswith("person.") and x.get("state") == "home" for x in states):
+        came_home()                                 # left on an earlier day and a phone is home
     on = {x["entity_id"] for x in states if x.get("state") == "on"}
     if any(e in on for e in open_lights(states)) and _follows():
         open_for_evening("outside lights already on")

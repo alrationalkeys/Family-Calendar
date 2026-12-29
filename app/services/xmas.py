@@ -181,7 +181,8 @@ def tick():
         return
     s, states = _settings(), _states()
     p = plug(states)
-    if not p:
+    if not p:                                              # no plug picked: the wind / rain warnings still count
+        _weather_tick(s, time.time())
         return
     st = (states.get(p) or {}).get("state")
     now = time.time()

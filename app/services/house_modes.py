@@ -340,6 +340,9 @@ def _run_steps(mode, steps, tiles, s, code, open_garage, done, warnings, notes, 
                 m, temp = st.get("mode") or "keep", st.get("temp")
                 if in_peak and m != "off":
                     notes.append("It's peak hours, so I left the heat and air alone."); continue
+                if m == "keep" and ts and all(t.get("state") == "off" for t in ts):
+                    notes.append("The thermostat is off, so I left it alone." if len(ts) == 1 else "The thermostats are off, so I left them alone.")
+                    continue
                 for t in ts:
                     if m == "keep" and t.get("state") == "off":
                         continue                          # it's off: a temperature alone wouldn't do anything
@@ -358,6 +361,12 @@ def _run_steps(mode, steps, tiles, s, code, open_garage, done, warnings, notes, 
             elif k == "schedule":
                 if in_peak:
                     continue
+                cl = [t for t in tiles if t["domain"] == "climate"]
+                off = [t["name"].replace(" Thermostat", "") for t in cl if t.get("state") == "off"]
+                if off:
+                    notes.append(" and ".join(off) + (" is" if len(off) == 1 else " are") + " switched off, so the schedule can't heat or cool there.")
+                    if len(off) == len(cl):
+                        continue
                 ha_svc.call_service("script", "turn_on", "script.fhs_thermostat_now")
                 done.append("put the thermostats back on their schedule")
             elif k == "village":

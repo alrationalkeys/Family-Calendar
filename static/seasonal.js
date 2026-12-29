@@ -83,7 +83,11 @@ const Seasonal = (() => {
     return out;
   }
 
+  let seeded = "";
   function seed() {
+    const want = mode + "|" + intense + "|" + canvas.width + "x" + canvas.height;
+    if (seeded === want && particles.length) return;      // the same effect is already going: don't start the snow over every minute
+    seeded = want;
     particles = [];
     clearInterval(fireworkTimer);   // always reset so switching modes is clean
     if (mode === "snow") for (let i=0;i<N(110);i++) particles.push(snowflake());
@@ -105,7 +109,8 @@ const Seasonal = (() => {
   function step() {
     if (!running) return;
     // the wall is listening / working out what was said: draw nothing so the speech model gets the processor
-    if (document.documentElement.classList.contains("fh-hush")) { raf = 0; setTimeout(() => { if (running && !raf) raf = requestAnimationFrame(step); }, 300); return; }
+    // (or the screen is dark / showing photos: nobody can see it)
+    if (document.documentElement.classList.contains("fh-hush") || document.querySelector("#screenoff.on") || document.body.classList.contains("slideshow")) { raf = 0; setTimeout(() => { if (running && !raf) raf = requestAnimationFrame(step); }, 300); return; }
     ctx.clearRect(0,0,canvas.width,canvas.height);
 
     if (mode === "fireworks") {
@@ -273,7 +278,7 @@ const Seasonal = (() => {
   }
 
   function stop() {
-    running = false; cancelAnimationFrame(raf); clearInterval(fireworkTimer);
+    running = false; seeded = ""; cancelAnimationFrame(raf); clearInterval(fireworkTimer);
     if (ctx) ctx.clearRect(0,0,canvas.width,canvas.height);
   }
 

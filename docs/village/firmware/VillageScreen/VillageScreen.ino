@@ -29,7 +29,7 @@
 #include <Preferences.h>
 #include "secrets.h"
 
-#define FIRMWARE_VERSION "S-2026.11.30a"
+#define FIRMWARE_VERSION "S-2026.12.29a"
 #define SCREEN_ST7789 1          // 1 = two-USB board (ST7789), 0 = one-USB board (ILI9341)
 #define SCREEN_INVERT 0          // colours look like a photo negative? set 1
 #define SCREEN_ROTATION 1        // 1 = landscape, USB on the right. Use 3 to flip it.
@@ -87,13 +87,13 @@ const uint32_t BG = 0x1B1410, INK = 0xF6EAD8, DIM = 0xB9A892, GOLD = 0xF2C46D, R
 struct Btn { const char* label; const char* sub; const char* path; uint32_t col; int x, y, w, h; };
 // path: a Board A URL. "TRAIN" is special (tap twice), "RINK" toggles on/off from the status.
 Btn BTNS[] = {
-  {"Tree show",  "",            "/cmd?do=tree",    GREEN,  0, 0, 0, 0},
-  {"Rachell's",  "show",        "/cmd?do=rachell", PINK,   0, 0, 0, 0},
-  {"Carolers",   "",            "/cmd?do=carol",   PURPLE, 0, 0, 0, 0},
+  {"Tree",       "show",        "/cmd?do=tree",    GREEN,  0, 0, 0, 0},
+  {"Rachell",    "show",        "/cmd?do=rachell", PINK,   0, 0, 0, 0},
+  {"Carols",     "",            "/cmd?do=carol",   PURPLE, 0, 0, 0, 0},
   {"Train",      "tap twice",   "TRAIN",           RED,    0, 0, 0, 0},
   {"Stop",       "train",       "/train?do=stop",  GREY,   0, 0, 0, 0},
   {"Rink",       "",            "RINK",            BLUE,   0, 0, 0, 0},
-  {"Wake up",    "",            "/cmd?do=wake",    0x8A6A1E, 0, 0, 0, 0},
+  {"Wake",       "up",          "/cmd?do=wake",    0x8A6A1E, 0, 0, 0, 0},
   {"Sleep",      "",            "/cmd?do=sleep",   0x2B2E4A, 0, 0, 0, 0},
 };
 const int NB = sizeof(BTNS) / sizeof(BTNS[0]);
@@ -102,7 +102,7 @@ const int NB = sizeof(BTNS) / sizeof(BTNS[0]);
 IPAddress fxIP;                    // learned from Board A's broadcast
 String modeText = "Looking for the village...", trainText = "", note = "";
 bool rinkOn = false, reachable = false;
-unsigned long lastTouch = 0, lastPoll = 0, noteUntil = 0, trainArmedUntil = 0;
+unsigned long lastTouch = 0, lastPoll = 0, noteUntil = 0, trainArmedUntil = 0, trainArmedAt = 0;
 int lightLevel = -1;
 
 // ---------------------------------------------------------------- talking to Board A ----
@@ -218,10 +218,11 @@ void pressButton(int i) {
   String path = b.path;
   if (path == "TRAIN") {
     if (millis() > trainArmedUntil) {             // first tap only arms it
-      trainArmedUntil = millis() + 4000;
+      trainArmedUntil = millis() + 4000; trainArmedAt = millis();
       drawButton(i); say("Tap Train again to start it");
       return;
     }
+    if (millis() - trainArmedAt < 500) { drawButton(i); return; }      // too quick to be a second tap on purpose
     trainArmedUntil = 0;
     path = "/cmd?do=train";
   }
@@ -234,6 +235,14 @@ void pressButton(int i) {
   lastPoll = millis() - 3000;                     // refresh the status line soon
 }
 
+// The finger is really gone: 150 ms without a touch. A light press on this kind of screen flickers, and one flicker must
+// never count as the train's second tap.
+void waitForRelease() {
+  int32_t x, y;
+  unsigned long gone = millis();
+  while (millis() - gone < 150) { if (lcd.getTouch(&x, &y)) gone = millis(); delay(10); }
+}
+
 void handleTouch() {
   int32_t x, y;
   if (!lcd.getTouch(&x, &y)) return;
@@ -241,12 +250,12 @@ void handleTouch() {
   bool wasDark = lightLevel < 60;
   lastTouch = now;
   setLight(200);
-  if (wasDark) { delay(250); while (lcd.getTouch(&x, &y)) delay(10); return; }   // a tap on a dim screen only wakes it
+  if (wasDark) { waitForRelease(); return; }   // a tap on a dim screen only wakes it
   for (int i = 0; i < NB; i++) {
     Btn& b = BTNS[i];
     if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) { pressButton(i); break; }
   }
-  while (lcd.getTouch(&x, &y)) delay(10);         // one press = one command
+  waitForRelease();                               // one press = one command
 }
 
 // ---------------------------------------------------------------- touch calibration ----

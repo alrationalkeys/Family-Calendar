@@ -205,18 +205,18 @@ automation:
                     - action: climate.set_temperature
                       target: { entity_id: "{{ repeat.item }}" }
                       data: >
-                        {% if summer %}{"target_temp_low": {{ state_attr(repeat.item,'target_temp_low') or 60 }}, "target_temp_high": {{ states('input_number.peak_precool') }}}
-                        {% else %}{"target_temp_low": {{ states('input_number.peak_preheat') }}, "target_temp_high": {{ [state_attr(repeat.item,'target_temp_high') or 75, (states('input_number.peak_preheat')|float) + 3] | max }}}{% endif %}
+                        {% if summer %}{"target_temp_low": {{ state_attr(repeat.item,'target_temp_low') or 60 }}, "target_temp_high": {{ [state_attr(repeat.item,'target_temp_high') or 99, states('input_number.peak_precool')|float] | min }}}
+                        {% else %}{"target_temp_low": {{ [state_attr(repeat.item,'target_temp_low') or 0, states('input_number.peak_preheat')|float] | max }}, "target_temp_high": {{ [state_attr(repeat.item,'target_temp_high') or 75, (states('input_number.peak_preheat')|float) + 3] | max }}}{% endif %}
                 - conditions: "{{ mode == 'heat' and not summer }}"
                   sequence:
                     - action: climate.set_temperature
                       target: { entity_id: "{{ repeat.item }}" }
-                      data: { temperature: "{{ states('input_number.peak_preheat') }}" }
+                      data: { temperature: "{{ [state_attr(repeat.item,'temperature') or 0, states('input_number.peak_preheat')|float] | max }}" }
                 - conditions: "{{ mode == 'cool' and summer }}"
                   sequence:
                     - action: climate.set_temperature
                       target: { entity_id: "{{ repeat.item }}" }
-                      data: { temperature: "{{ states('input_number.peak_precool') }}" }
+                      data: { temperature: "{{ [state_attr(repeat.item,'temperature') or 99, states('input_number.peak_precool')|float] | min }}" }
 
   # Fires at peak start, and also catches up if Home Assistant was restarting at that moment
   # (start event + a check every 5 min). peak_active makes sure it only runs once per peak.
@@ -275,10 +275,8 @@ automation:
         entity_id: input_boolean.peak_active
         state: "on"
     actions:
-      # peak is over FIRST: "keep heat and AC off" below runs every 10 minutes (9:00 included) and, while peak_active was
-      # still on, switched each thermostat straight back off the second this turned it on (Dec 18: off for 10 days)
-      - action: input_boolean.turn_off
-        target: { entity_id: input_boolean.peak_active }
+      # Each thermostat is ticked off ("done") in peak_saved once it is really back on. One that didn't answer (Z-Wave hiccup,
+      # Home Assistant restarting) is tried again every 5 minutes; the other one is never held up or touched twice.
       - repeat:
           for_each:
             - { e: climate.upstairs_thermostat, k: upst }
@@ -288,33 +286,51 @@ automation:
                 s: "{{ (states('input_text.peak_saved') | from_json({})).get(repeat.item.k, ['heat_cool', none, none, none]) }}"
             - variables:
                 mode: "{{ s[0] if s[0] not in ['unavailable','unknown', none] else 'heat_cool' }}"
-            - if: "{{ mode != 'off' }}"          # it was off before peak: leave it off
+            - if: "{{ mode not in ['off', 'done'] }}"          # it was off before peak: leave it off
               then:
                 - action: climate.set_hvac_mode
+                  continue_on_error: true
                   target: { entity_id: "{{ repeat.item.e }}" }
                   data: { hvac_mode: "{{ mode }}" }
                 - wait_template: "{{ is_state(repeat.item.e, mode) }}"   # Z-Wave can take a while to report the new mode
                   timeout: 60
                   continue_on_timeout: true
-                - if:
-                    - condition: state
-                      entity_id: input_boolean.sched_enabled
-                      state: "on"
-                  then:   # back to the schedule's temperatures for this time of day
-                    - action: script.fh_thermostat_schedule
-                      data: { entities: ["{{ repeat.item.e }}"] }
-                  else:   # no schedule: back to exactly what it was before peak
-                    - choose:
-                        - conditions: "{{ mode in ['heat_cool','auto'] and s[2] and s[3] }}"
-                          sequence:
-                            - action: climate.set_temperature
-                              target: { entity_id: "{{ repeat.item.e }}" }
-                              data: { target_temp_low: "{{ s[2] }}", target_temp_high: "{{ s[3] }}" }
-                        - conditions: "{{ mode in ['heat','cool'] and s[1] }}"
-                          sequence:
-                            - action: climate.set_temperature
-                              target: { entity_id: "{{ repeat.item.e }}" }
-                              data: { temperature: "{{ s[1] }}" }
+                - if: "{{ is_state(repeat.item.e, mode) }}"
+                  then:
+                    - if:
+                        - condition: state
+                          entity_id: input_boolean.sched_enabled
+                          state: "on"
+                      then:   # back to the schedule's temperatures for this time of day
+                        - action: script.fh_thermostat_schedule
+                          continue_on_error: true
+                          data: { entities: ["{{ repeat.item.e }}"] }
+                      else:   # no schedule: back to exactly what it was before peak
+                        - choose:
+                            - conditions: "{{ mode in ['heat_cool','auto'] and s[2] and s[3] }}"
+                              sequence:
+                                - action: climate.set_temperature
+                                  continue_on_error: true
+                                  target: { entity_id: "{{ repeat.item.e }}" }
+                                  data: { target_temp_low: "{{ s[2] }}", target_temp_high: "{{ s[3] }}" }
+                            - conditions: "{{ mode in ['heat','cool'] and s[1] }}"
+                              sequence:
+                                - action: climate.set_temperature
+                                  continue_on_error: true
+                                  target: { entity_id: "{{ repeat.item.e }}" }
+                                  data: { temperature: "{{ s[1] }}" }
+                    - action: input_text.set_value
+                      target: { entity_id: input_text.peak_saved }
+                      data:
+                        value: "{{ dict(states('input_text.peak_saved') | from_json({}), **{repeat.item.k: ['done']}) | to_json }}"
+      # all back (or were off before peak), or 4 hours of trying: peak is finished
+      - if: >
+          {% set v = states('input_text.peak_saved') | from_json({}) %}
+          {{ (v.get('upst', ['?'])[0] in ['done', 'off'] and v.get('down', ['?'])[0] in ['done', 'off'])
+             or (now() - states.binary_sensor.santee_cooper_peak_now.last_changed).total_seconds() > 4 * 3600 }}
+        then:
+          - action: input_boolean.turn_off
+            target: { entity_id: input_boolean.peak_active }
 
   # During peak, if a thermostat comes back on (someone at the wall, the Alarm.com app, a cloud blip at 6:00),
   # turn it off again — unless the safety limit below is what turned it on.

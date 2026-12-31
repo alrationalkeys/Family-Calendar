@@ -79,6 +79,11 @@ const ok = (cond, what) => { if (!cond) fails.push(what); console.log((cond ? ' 
     const good = document.getElementById('pinpad').classList.contains('on') && /didn't work/.test(document.getElementById('pin-sub').textContent); closePinPad(); return good; }), 'wall: a wrong alarm code says so');
   ok(await w.evaluate(async () => { const b = document.getElementById('groceries'), i = document.createElement('input'); i.className = 'qa-input'; b.appendChild(i); renderGroceries([], b); const s = i.isConnected; i.remove(); return s; }), 'wall: a refresh leaves the box you are typing in alone');
   ok(await w.evaluate(async () => { photos = ['/x.jpg']; asleep = true; clearTimeout(sleepTimer); sleepTimer = 0; wake(); return !asleep && !!sleepTimer; }), 'wall: the photo slideshow comes back after a reminder');
+  // New Year's Eve: fireworks must not pile up while the screen is dark (Dec 31: the wall came back buried in dots)
+  const pile = await w.evaluate(async () => { Seasonal.preview('fireworks', 60); const s = document.body, n0 = Seasonal.count();
+    s.classList.add('slideshow'); await new Promise(r => setTimeout(r, 4000)); const n1 = Seasonal.count(); s.classList.remove('slideshow');
+    await new Promise(r => setTimeout(r, 3500)); const n2 = Seasonal.count(); Seasonal.stop(); applySeasonal(); return [n0, n1, n2]; });
+  ok(pile[0] > 0 && pile[1] <= pile[0] && pile[2] > 0 && pile[2] < 800, 'wall: fireworks do not pile up while nothing is drawn (' + pile + ')');
   // a weather warning's details open full size (the wall's 20 px checkbox style once shrank it), under no pop-up
   const wxw = await w.evaluate(() => { FHHome.wxHTML([{ id: 'x', big: true, event: 'Coastal Flood Advisory', headline: 'h' }]);
     const ov = document.createElement('div'); ov.id = 'fhwx-ov'; ov.innerHTML = '<div class="fhwx-box">x</div>'; document.body.appendChild(ov);

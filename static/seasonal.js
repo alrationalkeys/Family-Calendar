@@ -102,15 +102,17 @@ const Seasonal = (() => {
     }
     else if (mode === "fireworks") {
       particles.push(...burst());   // one immediately so it's instant
-      fireworkTimer = setInterval(()=>{ if (running) particles.push(...burst()); }, intense ? 450 : 900);
+      fireworkTimer = setInterval(()=>{ if (running && !paused() && particles.length < 600) particles.push(...burst());   // none while nothing is drawn: a night of them piled up and buried the wall (Dec 31)
+ }, intense ? 450 : 900);
     }
   }
 
+  const paused = () => document.hidden || document.documentElement.classList.contains("fh-hush") || !!document.querySelector("#screenoff.on") || document.body.classList.contains("slideshow");
   function step() {
     if (!running) return;
     // the wall is listening / working out what was said: draw nothing so the speech model gets the processor
     // (or the screen is dark / showing photos: nobody can see it)
-    if (document.documentElement.classList.contains("fh-hush") || document.querySelector("#screenoff.on") || document.body.classList.contains("slideshow")) { raf = 0; setTimeout(() => { if (running && !raf) raf = requestAnimationFrame(step); }, 300); return; }
+    if (paused()) { raf = 0; setTimeout(() => { if (running && !raf) raf = requestAnimationFrame(step); }, 300); return; }
     ctx.clearRect(0,0,canvas.width,canvas.height);
 
     if (mode === "fireworks") {
@@ -283,5 +285,5 @@ const Seasonal = (() => {
   }
 
   function force(m) { forced = m || null; }
-  return { start, stop, detect, preview, applyWeather, weatherMode, force };
+  return { count: () => particles.length, start, stop, detect, preview, applyWeather, weatherMode, force };
 })();

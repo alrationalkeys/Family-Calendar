@@ -117,6 +117,30 @@
     scene:"✨", script:"▶️", alarm_control_panel:"\u{1F6E1}️",
     binary_sensor:"\u{1F6A6}", sensor:"\u{1F321}️", camera:"\u{1F4F7}"
   };
+  /* thermostat controls, the same on the phone and the wall: {html, plus the numbers the +/- buttons work from}.
+     p = taps not sent yet {low, high, temp}. Each page wires [data-mode] [data-fan] [data-adj] itself. */
+  const TH_MODE={off:"Off", heat:"Heat", cool:"Cool", heat_cool:"Heat/Cool", auto:"Auto", dry:"Dry", fan_only:"Fan"};
+  function thermoHTML(t, p, peak){
+    const E=esc; p=p||{};
+  const mode=t.state, act=t.hvac_action||"", step=t.target_temp_step||1, mn=t.min_temp??45, mx=t.max_temp??95;
+  const low=p.low??t.target_temp_low, high=p.high??t.target_temp_high, one=p.temp??t.target_temperature;
+  const actTxt={heating:"Heating",cooling:"Cooling",idle:"Idle",off:"Off",fan:"Fan only",drying:"Drying"}[act]||(mode==="off"?"Off":"");
+  let h=`<div class="th-now"><div class="big">${t.current_temperature!=null?E(Math.round(t.current_temperature))+"°":"—"}</div><div class="act ${act==="heating"?"heat":act==="cooling"?"cool":""}">${E(actTxt)}<br><span style="font-weight:400;font-size:12px">inside now</span></div></div>`;
+  if(peak) h+=`<div class="th-warn">⚡ <b>Santee Cooper peak hours right now.</b> Heat and AC are kept off to avoid the demand charge — turning it on now can cost more than the rest of the month.</div>`;
+  const modes=(t.hvac_modes||["off","heat","cool","heat_cool"]).filter(m=>TH_MODE[m]);
+  h+=`<div class="th-lab">Mode</div><div class="th-chips">${modes.map(m=>`<button data-mode="${m}" class="${m===mode?"on":""} ${m==="heat"?"heat":m==="cool"?"cool":""}">${TH_MODE[m]}</button>`).join("")}</div>`;
+  const row=(cls,label,sub,key,val)=>`<div class="th-set ${cls}"><div class="l">${label}<small>${sub}</small></div><button data-adj="${key}" data-d="-1" aria-label="${label} down">−</button><div class="v">${val!=null?E(val)+"°":"—"}</div><button data-adj="${key}" data-d="1" aria-label="${label} up">+</button></div>`;
+  // show the setpoints the thermostat actually reports (a range, or one number), not what the mode name suggests
+  const range=(low!=null||high!=null)&&(mode==="heat_cool"||mode==="auto"||one==null);
+  if(mode==="off") h+=`<div class="hint" style="margin-top:10px">The system is off. Pick Heat, Cool or Heat/Cool to turn it on.</div>`;
+  else if(range) h+=`<div class="th-lab">Keep it between</div>`+row("heat","Heat to","heat comes on below","low",low)+row("cool","Cool to","AC comes on above","high",high);
+  else { const c=mode==="heat"?"heat":mode==="cool"?"cool":(act==="heating"?"heat":act==="cooling"?"cool":"");
+    h+=`<div class="th-lab">Set to</div>`+row(c,c==="heat"?"Heat to":c==="cool"?"Cool to":"Target",c==="heat"?"heat runs below this":c==="cool"?"AC runs above this":(mode==="auto"?"the thermostat decides heat or cool":""),"temp",one); }
+  if(mode==="auto") h+=`<div class="hint" style="margin-top:6px">Auto: the thermostat decides on its own. Heat/Cool keeps it between two numbers you pick.</div>`;
+  if(t.fan_modes&&t.fan_modes.length) h+=`<div class="th-lab">Fan</div><div class="th-chips">${t.fan_modes.map(f=>`<button data-fan="${E(f)}" class="${f===t.fan_mode?"on":""}">${E(f.charAt(0).toUpperCase()+f.slice(1).replace(/_/g," "))}</button>`).join("")}</div>`;
+  h+=`<div class="hint" style="margin-top:12px">Your FamilyHub schedule changes this at its next set time; peak hours still turn the system off.</div><div class="rm-eid" style="margin-left:0">${E(t.entity_id)}</div>`;
+    return {html:h, range, low, high, one, step, mn, mx};
+  }
   function haIcon(t){
     if(t.domain==="lock") return t.state==="locked"?"\u{1F512}":"\u{1F513}";
     if(t.domain==="binary_sensor" && t.device_class==="motion") return "\u{1F3C3}";
@@ -125,8 +149,8 @@
   }
   function haStateLabel(t){
     if(t.domain==="climate"){
-      const cur=t.current_temperature, tgt=t.target_temperature;
-      return (cur!=null?cur+"° now":"") + (tgt!=null?" → "+tgt+"°":"") || t.state;
+      const cur=t.current_temperature, tgt=t.target_temperature, lo=t.target_temp_low, hi=t.target_temp_high;
+      return (cur!=null?cur+"° now":"") + (t.state==="off"?" · Off":tgt!=null?" → "+tgt+"°":lo!=null&&hi!=null?" → "+lo+"–"+hi+"°":"") || t.state;
     }
     if(t.domain==="sensor") return (t.state||"")+(t.unit||"");
     if(t.domain==="camera") return "Tap to view";
@@ -381,7 +405,7 @@
   }
   window.FHHome = {
     lightPanelHTML, bindLightPanel, SWATCHES,
-    DEFAULT_LAYOUT, DEFAULT_PLAN, HA_ICON, haIcon, haStateLabel, esc, health, healthHTML, wxAlerts, wxHTML, wxOpen, laundry, laundryHTML,
+    DEFAULT_LAYOUT, DEFAULT_PLAN, HA_ICON, haIcon, haStateLabel, TH_MODE, thermoHTML, esc, health, healthHTML, wxAlerts, wxHTML, wxOpen, laundry, laundryHTML,
     getLayout, getPlan, roomFor, layoutExtent, isCustomLayout, resolveRooms, tilesOf, floorsIn,
     renderFloorView, renderIsoView,
     get floor(){ return homeFloor; }, set floor(f){ homeFloor=f; },

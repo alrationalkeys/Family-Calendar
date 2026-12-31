@@ -795,3 +795,24 @@
 /* hush: while the wall listens and turns speech into text, everything else stops moving (frees the processor) */
 html.fh-hush *:not(#voiceov):not(#voiceov *):not(#voicefab), html.fh-hush *::before, html.fh-hush *::after{animation-play-state:paused!important; transition:none!important}
 html.fh-hush #seasonal{visibility:hidden}
+
+  /* thermostat pop-up (same controls as the phone) */
+  .th-card{width:460px; max-width:94vw; max-height:94vh; overflow:auto; text-align:left}
+  .th-card h3,.th-card .pin-sub{text-align:center} .th-card .pin-sub{min-height:20px}
+  .th-card .hint{font-size:13px; color:var(--ink-dim); line-height:1.4} .th-card .rm-eid{display:none}
+  .th-now{display:flex; align-items:flex-end; justify-content:space-between; margin:4px 0 12px}
+  .th-now .big{font-size:56px; font-weight:300; line-height:1}
+  .th-now .act{font-size:14px; font-weight:700; text-align:right; color:var(--ink-dim)}
+  .th-now .act.heat{color:#e8743b} .th-now .act.cool{color:#3b9be8}
+  .th-lab{font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-dim); font-weight:700; margin:14px 0 6px}
+  .th-chips{display:flex; gap:6px; flex-wrap:wrap}
+  .th-chips button{flex:1; min-width:64px; border:0; height:42px; border-radius:12px; background:var(--panel2); color:var(--ink); font:inherit; font-size:14px; font-weight:600}
+  .th-chips button.on{background:var(--now); color:#fff}
+  .th-chips button.on.heat{background:#e8743b} .th-chips button.on.cool{background:#3b9be8}
+  .th-set{display:flex; align-items:center; gap:10px; background:var(--panel2); border-radius:14px; padding:8px 10px; margin-bottom:8px}
+  .th-set .l{flex:1; font-size:14px; font-weight:600} .th-set .l small{display:block; font-weight:400; color:var(--ink-dim); font-size:12px}
+  .th-set button{width:48px; height:48px; border-radius:50%; border:0; background:var(--panel); color:var(--ink); font-size:24px; font-weight:600}
+  .th-set .v{min-width:64px; text-align:center; font-size:30px; font-weight:700}
+  .th-set.heat .v{color:#e8743b} .th-set.cool .v{color:#3b9be8}
+  .th-warn{background:color-mix(in srgb,#e0a44a 18%, var(--panel2)); color:var(--ink); border-radius:12px; padding:10px 12px; font-size:13px; line-height:1.4; margin:4px 0 6px}
+  .th-card .th-chips button{height:52px; font-size:16px} .th-card .th-set button{width:56px; height:56px}

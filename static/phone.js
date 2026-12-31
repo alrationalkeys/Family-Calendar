@@ -642,32 +642,14 @@ function renderRoom(){
 }
 /* ---- thermostat pop-up: mode, setpoint(s), fan; taps are batched and sent after a short pause ---- */
 let _thPend=null, _thTimer=null;
-const TH_MODE={off:"Off", heat:"Heat", cool:"Cool", heat_cool:"Heat/Cool", auto:"Auto", dry:"Dry", fan_only:"Fan"};
+const TH_MODE=FHHome.TH_MODE;
 function renderThermostat(){
-  const E=FHHome.esc, tiles=FHHome.tilesOf(hmLast||{}), t=tiles.find(x=>x.entity_id===_rmKey.climate);
+  const tiles=FHHome.tilesOf(hmLast||{}), t=tiles.find(x=>x.entity_id===_rmKey.climate);
   $("#rm-3d").hidden=true;
   if(!t){ $("#rm-title").textContent="🌡 Thermostat"; $("#rm-sum").textContent="This thermostat isn't reporting right now."; $("#rm-list").innerHTML=""; return; }
-  const mode=t.state, act=t.hvac_action||"", step=t.target_temp_step||1, mn=t.min_temp??45, mx=t.max_temp??95;
-  const p=(_thPend&&_thPend.eid===t.entity_id)?_thPend:{};
-  const low=p.low??t.target_temp_low, high=p.high??t.target_temp_high, one=p.temp??t.target_temperature;
   $("#rm-title").textContent="🌡 "+t.name;
   $("#rm-sum").textContent=t.current_humidity!=null?`Humidity ${Math.round(t.current_humidity)}%`:"";
-  const peak=tiles.find(x=>x.entity_id==="binary_sensor.santee_cooper_peak_now");
-  const actTxt={heating:"Heating",cooling:"Cooling",idle:"Idle",off:"Off",fan:"Fan only",drying:"Drying"}[act]||(mode==="off"?"Off":"");
-  let h=`<div class="th-now"><div class="big">${t.current_temperature!=null?E(Math.round(t.current_temperature))+"°":"—"}</div><div class="act ${act==="heating"?"heat":act==="cooling"?"cool":""}">${E(actTxt)}<br><span style="font-weight:400;font-size:12px">inside now</span></div></div>`;
-  if(peak&&peak.on) h+=`<div class="th-warn">⚡ <b>Santee Cooper peak hours right now.</b> Heat and AC are kept off to avoid the demand charge — turning it on now can cost more than the rest of the month.</div>`;
-  const modes=(t.hvac_modes||["off","heat","cool","heat_cool"]).filter(m=>TH_MODE[m]);
-  h+=`<div class="th-lab">Mode</div><div class="th-chips">${modes.map(m=>`<button data-mode="${m}" class="${m===mode?"on":""} ${m==="heat"?"heat":m==="cool"?"cool":""}">${TH_MODE[m]}</button>`).join("")}</div>`;
-  const row=(cls,label,sub,key,val)=>`<div class="th-set ${cls}"><div class="l">${label}<small>${sub}</small></div><button data-adj="${key}" data-d="-1" aria-label="${label} down">−</button><div class="v">${val!=null?E(val)+"°":"—"}</div><button data-adj="${key}" data-d="1" aria-label="${label} up">+</button></div>`;
-  // show the setpoints the thermostat actually reports (a range, or one number), not what the mode name suggests
-  const range=(low!=null||high!=null)&&(mode==="heat_cool"||mode==="auto"||one==null);
-  if(mode==="off") h+=`<div class="hint" style="margin-top:10px">The system is off. Pick Heat, Cool or Heat/Cool to turn it on.</div>`;
-  else if(range) h+=`<div class="th-lab">Keep it between</div>`+row("heat","Heat to","heat comes on below","low",low)+row("cool","Cool to","AC comes on above","high",high);
-  else { const c=mode==="heat"?"heat":mode==="cool"?"cool":(act==="heating"?"heat":act==="cooling"?"cool":"");
-    h+=`<div class="th-lab">Set to</div>`+row(c,c==="heat"?"Heat to":c==="cool"?"Cool to":"Target",c==="heat"?"heat runs below this":c==="cool"?"AC runs above this":(mode==="auto"?"the thermostat decides heat or cool":""),"temp",one); }
-  if(mode==="auto") h+=`<div class="hint" style="margin-top:6px">Auto: the thermostat decides on its own (usually following its Alarm.com schedule). Heat/Cool keeps it between two numbers you pick.</div>`;
-  if(t.fan_modes&&t.fan_modes.length) h+=`<div class="th-lab">Fan</div><div class="th-chips">${t.fan_modes.map(f=>`<button data-fan="${E(f)}" class="${f===t.fan_mode?"on":""}">${E(f.charAt(0).toUpperCase()+f.slice(1).replace(/_/g," "))}</button>`).join("")}</div>`;
-  h+=`<div class="hint" style="margin-top:12px">Your Alarm.com schedule can change this later; the peak-hours routine still turns the system off during peak.</div><div class="rm-eid" style="margin-left:0">${E(t.entity_id)}</div>`;
+  const {html:h, range, low, high, one, step, mn, mx}=FHHome.thermoHTML(t, (_thPend&&_thPend.eid===t.entity_id)?_thPend:{}, !!(hmLast&&hmLast.peak)), mode=t.state;
   const list=$("#rm-list"); if(list.dataset.sig===h) return; list.dataset.sig=h; list.innerHTML=h;
   const svc=async(service,data)=>{ if(navigator.vibrate) navigator.vibrate(10);
     try{ const r=await post("/api/ha/service",{domain:"climate", service, entity_id:t.entity_id, data}); if(r&&r.ok===false) toast(r.reason||"Thermostat didn't take it"); }catch(e){ toast("Couldn't reach the wall"); }

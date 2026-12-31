@@ -347,6 +347,10 @@ trash pickup) via `/api/sources/ics`. Parsed by stdlib, merged into the calendar
   Alarm.com is down, so outdoor_power stays quiet. Doorbell ignores trouble/person/... sensors and HA restarts.
 - Phone app reloads itself on return when it's a new day or the server was updated (`freshCheck`), never over half-typed text.
 
+- Thermostat controls: `FHHome.thermoHTML` (home-shared.js) draws them for both pages; the phone wires them in `renderThermostat`, the wall in
+  `openThermo` / `drawThermo` (tap a climate tile). `/api/ha/home` carries `peak` for the peak-hours warning.
+- Seasonal effects pause (`paused()`) when nothing is visible; launches must check it too (Dec 31: fireworks piled up behind a dark screen).
+
 ## Conventions
 - Keep the no-build-step frontend (no React/bundler) — simplicity is the point.
 - Never commit secrets: `credentials.json`, `token.json`, `.env`, `ANTHROPIC_API_KEY`.

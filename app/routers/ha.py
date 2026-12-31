@@ -32,6 +32,11 @@ def home():
             h["people"] = house_modes.presence()
     except Exception:
         pass
+    try:                                   # peak hours now? (warning on the thermostat controls), from the live copy: no extra trip
+        h["peak"] = any(x.get("entity_id") in ("binary_sensor.santee_cooper_peak_now", "input_boolean.peak_active")
+                        and x.get("state") == "on" for x in ha_live.states() or [])
+    except Exception:
+        pass
     return h
 
 

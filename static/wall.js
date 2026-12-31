@@ -1579,7 +1579,7 @@ function renderTilesView(body,h){
         '<img src="'+esc(t.snapshot)+'?v=1&t='+Date.now()+'" alt="" loading="lazy"><div class="t-name">📷 '+esc(t.name)+'</div></div>';
     }
     const scene = t.activatable;
-    const ro = !t.toggleable && !t.activatable;   // sensors etc. = read-only
+    const ro = !t.toggleable && !t.activatable && t.domain!=="climate";   // sensors etc. = read-only
     const cls = "tile"+(t.on?" on":"")+(scene?" scene":"")+(ro?" ro":"");
     // every light gets the ◐/🎨 button; a light that can only switch says so in the pop-up instead of hiding it
     const adj = t.domain==="light" ? '<button class="t-adj'+(t.color?' col':'')+'" data-adj="'+esc(t.entity_id)+'" aria-label="Brightness and color" title="Brightness and color"><span>'+(t.color?'':'\u2600\uFE0F')+'</span></button>' : '';
@@ -1822,6 +1822,7 @@ async function onTileTap(el){
   if(domain==="alarm_control_panel"){ openAlarmPad(el); return; }
   if(domain==="media_player"){ openRemote(el.dataset.ha, el.dataset.name); return; }
   if(domain==="camera"){ openCamera(eid, el.dataset.name); return; }
+  if(domain==="climate"){ openThermo(eid); return; }
   if(el.classList.contains("ro")) return;      // sensors: nothing to do
   if(el.classList.contains("busy")) return;     // already working on it
   if(navigator.vibrate) navigator.vibrate(10);
@@ -1838,6 +1839,46 @@ async function onTileTap(el){
     tapToast(past, true);
     setTimeout(loadHome, 400);                  // reconcile with real state
   }catch(e){ el.classList.remove("busy"); if(!scene) el.classList.toggle("on", wasOn); tapToast(/isn't saying/.test(e.message)?name+": "+e.message:"Couldn't reach "+name+". Try again", false); }
+}
+
+/* ---- thermostat pop-up: mode, setpoint(s), fan (FHHome.thermoHTML, same as the phone); +/- taps are batched ---- */
+let _thId=null, _thPend=null, _thSend=null, _thBusy=0;
+function closeThermo(){ if(_thSend){ clearTimeout(_thSend.timer); _thSend.go(); } _thId=null; const o=$("#thermopop"); if(o) o.classList.remove("on"); }
+function openThermo(eid){
+  resetSleep();
+  let ov=$("#thermopop");
+  if(!ov){ ov=document.createElement("div"); ov.id="thermopop"; ov.className="pinpad";
+    ov.innerHTML='<div class="pin-card lp-card th-card"><h3 id="tp-name"></h3><div class="pin-sub" id="tp-note"></div><div id="tp-body"></div><div class="lp-btns"><button class="cc-qa" id="tp-x">Done</button></div></div>';
+    document.body.appendChild(ov);
+    ov.addEventListener("click",e=>{ if(e.target===ov) closeThermo(); }); $("#tp-x").onclick=closeThermo;
+    setInterval(()=>{ if(_thId && !_thPend && Date.now()>_thBusy) drawThermo(); }, 3000); }
+  _thId=eid; _thPend=null; _thBusy=0; $("#tp-body")._sig=""; $("#tp-note").textContent=""; drawThermo(); ov.classList.add("on");
+}
+function drawThermo(){
+  const t=FHHome.tilesOf(lastHome||{}).find(x=>x.entity_id===_thId), box=$("#tp-body"); if(!t) return;
+  const v=FHHome.thermoHTML(t, _thPend, !!(lastHome&&lastHome.peak));
+  $("#tp-name").textContent="\u{1F321} "+t.name;
+  if(box._sig===v.html) return; box._sig=v.html; box.innerHTML=v.html;
+  const note=s=>{ $("#tp-note").textContent=s||""; };
+  const send=async(service,data,said)=>{ resetSleep(); note(said); _thBusy=Date.now()+4000;      // give the thermostat time to report back
+    let bad=""; try{ const r=await post("/api/ha/service",{domain:"climate", service, entity_id:t.entity_id, data}), j=await r.json().catch(()=>({})); if(!r.ok||j.ok===false) bad="That didn't go through. Try again."; }
+    catch(e){ bad="Couldn't reach Home Assistant. Try again."; }
+    if(bad){ note(bad); _thBusy=0; }
+    setTimeout(async()=>{ if(_thPend) return; try{ await loadHome(); }catch(e){} _thBusy=0; if(_thId===t.entity_id){ box._sig=""; drawThermo(); if(!bad) note(""); } }, bad?0:3000); };
+  const pick=(sel,b)=>box.querySelectorAll(sel).forEach(x=>x.classList.toggle("on",x===b));
+  box.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>{ if(b.dataset.mode===t.state) return; pick("[data-mode]",b); send("set_hvac_mode",{hvac_mode:b.dataset.mode},"Switching to "+FHHome.TH_MODE[b.dataset.mode]+"…"); });
+  box.querySelectorAll("[data-fan]").forEach(b=>b.onclick=()=>{ pick("[data-fan]",b); send("set_fan_mode",{fan_mode:b.dataset.fan},"Setting the fan…"); });
+  box.querySelectorAll("[data-adj]").forEach(b=>b.onclick=()=>{ resetSleep();
+    const k=b.dataset.adj, p=_thPend||{}, now={low:p.low??v.low, high:p.high??v.high, temp:p.temp??v.one};
+    let n=(now[k]??(k==="high"?74:68))+v.step*(+b.dataset.d); n=Math.max(v.mn,Math.min(v.mx,Math.round(n/v.step)*v.step));
+    if(k==="low"&&now.high!=null&&n>now.high-2) return note("Heat has to stay at least 2° below cool");
+    if(k==="high"&&now.low!=null&&n<now.low+2) return note("Cool has to stay at least 2° above heat");
+    p[k]=n; _thPend=p; note(""); b.parentElement.querySelector(".v").textContent=n+"°";
+    if(_thSend) clearTimeout(_thSend.timer);
+    const go=()=>{ _thSend=null; const q=_thPend; _thPend=null; if(!q) return;
+      const data=v.range?{target_temp_low:q.low??v.low, target_temp_high:q.high??v.high}:{temperature:q.temp??v.one};
+      send("set_temperature",data,"Setting "+(data.temperature!=null?data.temperature+"°":data.target_temp_low+"° to "+data.target_temp_high+"°")+"…"); };
+    _thSend={go, timer:setTimeout(go,1200)}; });
 }
 
 /* ---- light pop-up: on/off, brightness, colour wheel (FHHome.lightPanelHTML) ---- */

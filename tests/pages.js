@@ -79,6 +79,18 @@ const ok = (cond, what) => { if (!cond) fails.push(what); console.log((cond ? ' 
     const good = document.getElementById('pinpad').classList.contains('on') && /didn't work/.test(document.getElementById('pin-sub').textContent); closePinPad(); return good; }), 'wall: a wrong alarm code says so');
   ok(await w.evaluate(async () => { const b = document.getElementById('groceries'), i = document.createElement('input'); i.className = 'qa-input'; b.appendChild(i); renderGroceries([], b); const s = i.isConnected; i.remove(); return s; }), 'wall: a refresh leaves the box you are typing in alone');
   ok(await w.evaluate(async () => { photos = ['/x.jpg']; asleep = true; clearTimeout(sleepTimer); sleepTimer = 0; wake(); return !asleep && !!sleepTimer; }), 'wall: the photo slideshow comes back after a reminder');
+  // thermostats can be changed on the wall (they were look-only until Dec 31)
+  await w.evaluate(() => showPage('home')); await w.waitForTimeout(1200);
+  const th = await w.evaluate(async () => { const el = document.querySelector('.tile[data-domain="climate"]'); if (!el) return 'no thermostat tile';
+    const sent = [], f = window.fetch; window.fetch = (u, o) => { if (String(u).includes('/api/ha/service')) { sent.push(JSON.parse(o.body)); return Promise.resolve(new Response('{"ok":true}')); } return f(u, o); };
+    el.click(); const pop = document.getElementById('thermopop'), n0 = parseFloat(pop.querySelector('.th-set .v').textContent), before = pop.classList.contains('on');
+    pop.querySelector('[data-adj][data-d="1"]').click(); pop.querySelector('[data-adj][data-d="1"]').click(); await new Promise(r => setTimeout(r, 1600));
+    const cur = pop.querySelector('[data-mode].on').dataset.mode, other = [...pop.querySelectorAll('[data-mode]')].find(b => b.dataset.mode !== cur); other.click(); await new Promise(r => setTimeout(r, 200));
+    window.fetch = f; window._thShot = 1; const d = sent[0] && sent[0].data; const v = d && (d.temperature ?? d.target_temp_low);
+    return before && sent.length === 2 && sent[0].service === 'set_temperature' && v > n0 && sent[1].service === 'set_hvac_mode' && sent[1].data.hvac_mode === other.dataset.mode ? true : JSON.stringify([before, n0, sent]); });
+  ok(th === true, 'wall: a thermostat tile opens controls that change the temperature and mode (' + th + ')');
+  if (process.env.SHOT) await w.screenshot({ path: process.env.SHOT });
+  await w.evaluate(() => { closeThermo(); showPage('calendar'); });
   // New Year's Eve: fireworks must not pile up while the screen is dark (Dec 31: the wall came back buried in dots)
   const pile = await w.evaluate(async () => { Seasonal.preview('fireworks', 60); const s = document.body, n0 = Seasonal.count();
     s.classList.add('slideshow'); await new Promise(r => setTimeout(r, 4000)); const n1 = Seasonal.count(); s.classList.remove('slideshow');
@@ -125,6 +137,8 @@ const ok = (cond, what) => { if (!cond) fails.push(what); console.log((cond ? ' 
   await p.route('**/api/mail/pending', r => r.fulfill({ json: { pending: [{ id: 1, subject: '<img src=x onerror="window._xss=1">', sender: '<b>x', events: [{ title: '<img src=x onerror="window._xss=1">', start: '2027-01-02' }] }] } }));
   await p.evaluate(() => loadMail()); await p.waitForTimeout(600);
   ok(await p.evaluate(() => !window._xss && [...document.querySelectorAll('.pk')].some(e => e.textContent.includes('<img'))), 'phone: an email subject is shown as text, never run');
+  const pth = await p.evaluate(() => { const t = FHHome.tilesOf(hmLast || {}).find(x => x.domain === 'climate'); if (!t) return 'none'; openRoom({ climate: t.entity_id }); const n = document.querySelectorAll('#rm-list [data-mode]').length, a = document.querySelectorAll('#rm-list [data-adj]').length; closeRoom(); return n >= 3 && a >= 2; });
+  ok(pth === true, 'phone: thermostat controls still open (' + pth + ')');
   await p.click('#nav-settings'); await p.waitForTimeout(500);
   const folds = await p.evaluate(() => [...document.querySelectorAll('#view-settings details')].map(d => { d.open = true; d.dispatchEvent(new Event('toggle')); return 1; }).length);
   await p.waitForTimeout(2500);
